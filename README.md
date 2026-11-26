@@ -181,10 +181,7 @@ for f in dvb-usb-id5520se.fw dvb-demod-si2183-b60-01.fw dvb-tuner-si2157-a30-01.
   sudo find "$PWD/tbs-firmware" -name "$f" -exec cp -iv {} /lib/firmware/ \;
 done
 ```
-
 Check that each file was copied. The download uses plain HTTP.
-
-<!-- TODO: test the link, confirm the archive contains the three files, and compare them with the ones you use. Optionally publish their SHA-256 values (sha256sum). -->
 
 ## Kernel updates
 
@@ -226,8 +223,6 @@ Review the logs and remove any private information before posting them.
 
 ## Credits
 
-These drivers are based on patches initially developed by smp several years ago. I made some adjustments, then built the drivers and published them on the LibreELEC forum:
+These drivers are based on patches **initially developed by @smp** (thank you VERY MUCH) several years ago. I made some adjustments, then built the drivers and published them on the LibreELEC forum:
 [TBS 5520SE drivers for LE11, LE12, LE13](https://forum.libreelec.tv/thread/27641-rpi4-tbs-5520se-drivers-for-le11-le12-le13/).
 I later adapted this work to Raspberry Pi OS and wrote the out-of-tree build and packaging scripts.
-
-<!-- TODO: confirm with smp how to be credited, and add any other original authors of the patch. -->
