@@ -1,4 +1,4 @@
-# 26/02/17 for raspberry pi os 6.12 / 6.18
+# 26/02/17 for raspberry pi os. Branches 6.12 / 6.18 
 # 25/08/19 si2183.c number of lines in patch corrected:
 #                        MODULE_LICENSE was not being processed
 # 25/07/05 for LE12 -- see bellow
