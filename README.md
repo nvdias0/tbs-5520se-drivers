@@ -123,8 +123,10 @@ This script validates the manifest, checksums, `Module.symvers` and `vermagic`, 
 The file name includes the kernel release, for example:
 
 ```
-tbs5520se-dvb-modules_1.0+6.18.60+rpt-rpi-v8_arm64.deb
+tbs5520se-6.18.60+rpt-rpi-v8_arm64.deb
 ```
+
+The Debian package name remains `tbs5520se-dvb-modules`, so it upgrades existing installations of that package.
 
 ## Installation
 
@@ -143,7 +145,7 @@ dpkg-deb -c /path/to/package.deb
 To install it, for example for **6.18.60**, from the directory containing the package:
 
 ```bash
-sudo dpkg -i tbs5520se-dvb-modules_1.0+6.18.60+rpt-rpi-v8_arm64.deb
+sudo dpkg -i tbs5520se-6.18.60+rpt-rpi-v8_arm64.deb
 ```
 
 Install the [firmware](#firmware), then **reboot** before using the new DVB stack.

@@ -137,7 +137,7 @@ if ! dpkg --validate-version "$PACKAGE_VERSION"; then
 fi
 PACKAGE_ROOT="$CACHE_ROOT"
 mkdir -p "$PACKAGE_ROOT"
-PACKAGE_FILE="$PACKAGE_ROOT/${PACKAGE_NAME}_${PACKAGE_VERSION}_arm64.deb"
+PACKAGE_FILE="$PACKAGE_ROOT/tbs5520se-${PACKAGE_VERSION}_arm64.deb"
 PACKAGE_DIR=$(mktemp -d "$PACKAGE_ROOT/.package.XXXXXX")
 cleanup_package() {
 	rm -rf -- "$PACKAGE_DIR"
