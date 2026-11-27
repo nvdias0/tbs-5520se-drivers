@@ -227,4 +227,5 @@ Review the logs and remove any private information before posting them.
 
 These drivers are based on patches **initially developed by @smp** (thank you VERY MUCH) several years ago. I made some adjustments, then built the drivers and published them on the LibreELEC forum:
 [TBS 5520SE drivers for LE11, LE12, LE13](https://forum.libreelec.tv/thread/27641-rpi4-tbs-5520se-drivers-for-le11-le12-le13/).
-I later adapted this work to Raspberry Pi OS and wrote the out-of-tree build and packaging scripts.
+I later adapted this work to Raspberry Pi OS and wrote the out-of-tree build and packaging scripts.  
+Added some @smp recent improvements.

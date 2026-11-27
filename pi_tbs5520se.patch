@@ -1,67 +1,63 @@
-# 26/02/17 for raspberry pi os. Branches 6.12 / 6.18 
-# 25/08/19 si2183.c number of lines in patch corrected:
-#                        MODULE_LICENSE was not being processed
-# 25/07/05 for LE12 -- see bellow
-# 24/11/27
-# from     https://github.com/tbsdtv/linux_media/blob/latest/drivers/media/dvb-frontends/
-# imported updated files si2183.c si2183.h av201x.c av201x.h av201x_priv.h
-# from     https://github.com/tbsdtv/linux_media/blob/latest/drivers/media/usb/dvb-usb/
-# imported updated files tbs5520se.c tbs5520se.h
-# patched  si2183.c added #include <linux/version.h>
-# patched  si2183.c corrected definitions for APSK_8_L APSK_16_L APSK_32_L
-# patched tbs5520se.c increased buffersize to 8192
-
-diff --git a/drivers/media/dvb-frontends/Kconfig b/drivers/media/dvb-frontends/Kconfig
-index 643b851..e6a7be1 100644
---- a/drivers/media/dvb-frontends/Kconfig
-+++ b/drivers/media/dvb-frontends/Kconfig
-@@ -269,6 +269,13 @@ config DVB_SI21XX
- 	help
- 	  A DVB-S tuner module. Say Y when you want to support this frontend.
- 
-+config DVB_SI2183
-+	tristate "Silicon Labs Si2183 demodulator"
-+	depends on DVB_CORE && I2C
-+	default m if !MEDIA_SUBDRV_AUTOSELECT
-+	help
-+	  Say Y when you want to support this frontend.
-+
- config DVB_TS2020
- 	tristate "Montage Tehnology TS2020 based tuners"
- 	depends on DVB_CORE && I2C
-diff --git a/drivers/media/usb/dvb-usb/Makefile b/drivers/media/usb/dvb-usb/Makefile
-index 28e4806..8db9727 100644
---- a/drivers/media/usb/dvb-usb/Makefile
-+++ b/drivers/media/usb/dvb-usb/Makefile
-@@ -80,6 +80,9 @@ obj-$(CONFIG_DVB_USB_AZ6027) += dvb-usb-az6027.o
- dvb-usb-technisat-usb2-objs := technisat-usb2.o
- obj-$(CONFIG_DVB_USB_TECHNISAT_USB2) += dvb-usb-technisat-usb2.o
- 
-+dvb-usb-tbs5520se-objs := tbs5520se.o
-+obj-$(CONFIG_DVB_USB_TBS5520SE) += dvb-usb-tbs5520se.o
-+
- ccflags-y += -I$(srctree)/drivers/media/dvb-frontends/
- # due to tuner-xc3028
- ccflags-y += -I$(srctree)/drivers/media/tuners
-diff --git a/drivers/media/usb/dvb-usb/dvb-usb.h b/drivers/media/usb/dvb-usb/dvb-usb.h
-index 741be0e..45c6242 100644
---- a/drivers/media/usb/dvb-usb/dvb-usb.h
-+++ b/drivers/media/usb/dvb-usb/dvb-usb.h
-@@ -370,7 +370,8 @@ struct usb_data_stream {
-  */
- struct dvb_usb_fe_adapter {
- 	struct dvb_frontend *fe;
--
-+	struct dvb_frontend *fe2;
-+	struct dvb_frontend _fe2;
- 	int (*fe_init)  (struct dvb_frontend *);
- 	int (*fe_sleep) (struct dvb_frontend *);
-
+# TBS 5520SE drivers for Raspberry Pi OS - merged version (2026-11-27)
+#
+# Based on patches initially developed by smp several years ago.
+# Includes improvements from smp's current version.
+#
+# Summary of changes from pi_tbs5520se-old.patch to this version.
+# Status: tbs5520se.c and si2183.c compile for arm64 (rpi-6.18.y, 6.18.65).
+# This merged version has NOT yet been tested on hardware.
+#
+# USB bridge and receiver (tbs5520se.c)
+# - Stricter validation of USB and I2C requests; short transfers and errors
+#   are reported instead of being ignored.
+# - I2C proxy transfers are retried a limited number of times.
+# - A shared lock serializes the main operations of the two frontends, which
+#   use the same Si2183 demodulator.
+# - Demodulator initialization is retried with backoff and is also run once
+#   when the frontend is attached. This may keep the demodulator awake if the
+#   satellite frontend is never opened and closed.
+# - Better cleanup on attach errors; demodulator and tuner modules are
+#   referenced while in use and released on disconnect.
+# - Safer USB firmware download (size check, partial last block, error
+#   checks, firmware release).
+# - MAC address: only the required 6 EEPROM bytes are read.
+# - USB bulk buffer size increased from 4096 to 16384 bytes.
+# - Voltage errors are reported. SEC_VOLTAGE_OFF selects 13 V by default.
+# - New EXPERIMENTAL parameter lnb_off_value (-1 = disabled, default) to try
+#   switching off LNB power. The command is not confirmed on the TBS 5520SE.
+#
+# Demodulator (si2183.c, si2183.h)
+# - More errors are propagated; EEPROM and property callbacks return a status.
+# - Reworked BER and uncorrected block statistics.
+# - SNR and signal strength values are limited to their valid range.
+# - A failed signal strength (AGC) read no longer discards the lock status.
+# - Bounds check on demodulator firmware blocks.
+# - Shared demodulator list is protected by a mutex; fixes to address
+#   matching, configuration checks and probe error handling.
+# - Simpler Gold code calculation.
+#
+# Satellite tuner (av201x.c)
+# - Better parameter checks and I2C error handling.
+# - RF strength lookup stays within the table limits.
+# - Bandwidth calculation fixed: the intended 8% margin is now applied
+#   (before, 108/100 evaluated to 1). This changes tuner behaviour.
+#
+# DVB core and USB framework
+# - SPI, EEPROM, MCU and register I2C ioctls (dvb_frontend.c/.h) now return
+#   real errors, including "not supported", instead of reporting success.
+# - Removed "#undef CONFIG_MEDIA_CONTROLLER_DVB" from dvb-usb-dvb.c.
+#
+# WARNING: experimental. The patch changes shared DVB structures; other DVB
+# modules may need to be rebuilt or may fail to load.
+#
 diff --git a/drivers/media/dvb-core/dvb_frontend.c b/drivers/media/dvb-core/dvb_frontend.c
-index 06ea30a..dd8dd07 100644
+index a05aa271a..44c1a26ad 100644
 --- a/drivers/media/dvb-core/dvb_frontend.c
 +++ b/drivers/media/dvb-core/dvb_frontend.c
-@@ -1897,5 +1897,13 @@ static int dtv_property_process_set(struct dvb_frontend *fe,
+@@ -1894,7 +1894,15 @@ static int dtv_property_process_set(struct dvb_frontend *fe,
+ 		dev_dbg(fe->dvb->device,
+ 			"%s: SET cmd 0x%08x (%s) to 0x%08x\n",
+ 			__func__, cmd, dtv_cmd_name(cmd), data);
 -	switch (cmd) {
 +
 +	/* Allow the frontend to validate incoming properties */
@@ -75,8 +71,7 @@ index 06ea30a..dd8dd07 100644
  	case DTV_CLEAR:
  		/*
  		 * Reset a cache of data specific to the frontend here. This does
- 		 * not effect hardware.
-@@ -2439,6 +2439,69 @@ static int dvb_frontend_handle_ioctl(struct file *file,
+@@ -2439,6 +2447,69 @@ static int dvb_frontend_handle_ioctl(struct file *file,
  	dev_dbg(fe->dvb->device, "%s:\n", __func__);
  
  	switch (cmd) {
@@ -146,7 +141,7 @@ index 06ea30a..dd8dd07 100644
  	case FE_SET_PROPERTY: {
  		struct dtv_properties *tvps = parg;
  		struct dtv_property *tvp = NULL;
-@@ -2682,37 +2682,25 @@ static int dvb_frontend_handle_ioctl(struct file *file,
+@@ -2682,37 +2753,25 @@ static int dvb_frontend_handle_ioctl(struct file *file,
  
  	case FE_READ_BER:
  		if (fe->ops.read_ber) {
@@ -184,718 +179,42 @@ index 06ea30a..dd8dd07 100644
  		}
  		break;
  
-diff --git a/include/media/dvb_frontend.h b/include/media/dvb_frontend.h
-index 0d76fa4..bd064fa 100644
---- a/include/media/dvb_frontend.h
-+++ b/include/media/dvb_frontend.h
-@@ -433,8 +433,10 @@ struct dvb_frontend_internal_info {
-  * @ts_bus_ctrl:	callback function used to take control of the TS bus.
-  * @set_lna:		callback function to power on/off/auto the LNA.
-  * @search:		callback function used on some custom algo search algos.
-- * @tuner_ops:		pointer to &struct dvb_tuner_ops
-- * @analog_ops:		pointer to &struct analog_demod_ops
-+ * @tuner_ops:		pointer to struct dvb_tuner_ops
-+ * @analog_ops:		pointer to struct analog_demod_ops
-+ * @set_property:	callback function to allow the frontend to validade
-+ *			incoming properties. Should not be used on new drivers.
-  */
- struct dvb_frontend_ops {
- 	struct dvb_frontend_internal_info info;
-@@ -497,6 +497,20 @@ struct dvb_frontend_ops {
+diff --git a/drivers/media/dvb-frontends/Kconfig b/drivers/media/dvb-frontends/Kconfig
+index bcc97ca86..5ddc8a311 100644
+--- a/drivers/media/dvb-frontends/Kconfig
++++ b/drivers/media/dvb-frontends/Kconfig
+@@ -269,6 +269,13 @@ config DVB_TDA826X
+ 	help
+ 	  A DVB-S silicon tuner module. Say Y when you want to support this tuner.
  
- 	struct dvb_tuner_ops tuner_ops;
- 	struct analog_demod_ops analog_ops;
++config DVB_SI2183
++	tristate "Silicon Labs Si2183 demodulator"
++	depends on DVB_CORE && I2C
++	default m if !MEDIA_SUBDRV_AUTOSELECT
++	help
++	  Say Y when you want to support this frontend.
 +
-+	int (*set_property)(struct dvb_frontend* fe, u32 cmd, u32 data);
-+
-+	int (*spi_read)(struct dvb_frontend *fe, struct ecp3_info *ecp3inf);
-+	int (*spi_write)(struct dvb_frontend *fe, struct ecp3_info *ecp3inf);
-+
-+	int (*mcu_read)(struct dvb_frontend *fe, struct mcu24cxx_info *mcu24cxxinf);
-+	int (*mcu_write)(struct dvb_frontend *fe, struct mcu24cxx_info *mcu24cxxinf);
-+
-+	int (*reg_i2cread)(struct dvb_frontend *fe, struct usbi2c_access *pi2cinf);
-+	int (*reg_i2cwrite)(struct dvb_frontend *fe, struct usbi2c_access *pi2cinf);
-+
-+	int (*eeprom_read)(struct dvb_frontend *fe, struct eeprom_info *peepinf);
-+	int (*eeprom_write)(struct dvb_frontend *fe, struct eeprom_info *peepinf);
- };
- 
- #ifdef __DVB_CORE__
-diff --git a/drivers/media/usb/dvb-usb/dvb-usb-dvb.c b/drivers/media/usb/dvb-usb/dvb-usb-dvb.c
-index 0a7f8ba..88e3ef3 100644
---- a/drivers/media/usb/dvb-usb/dvb-usb-dvb.c
-+++ b/drivers/media/usb/dvb-usb/dvb-usb-dvb.c
---- a/drivers/media/usb/dvb-usb/dvb-usb-dvb.c
-+++ b/drivers/media/usb/dvb-usb/dvb-usb-dvb.c
-@@ -317,6 +319,22 @@ int dvb_usb_adapter_frontend_init(struct dvb_usb_adapter *adap)
- 				return 0;
- 		}
- 
-+		if(adap->fe_adap[i].fe2!=NULL){
-+			if (dvb_register_frontend(&adap->dvb_adap, adap->fe_adap[i].fe2)) {
-+				err("Frontend %d registration failed.", i);
-+				dvb_frontend_detach(adap->fe_adap[i].fe2);
-+				adap->fe_adap[i].fe2 = NULL;
-+				/* In error case, do not try register more FEs,
-+				 * still leaving already registered FEs alive. */
-+				if (i == 0)
-+					return -ENODEV;
-+				else
-+					return 0;
-+			}
-+
-+
-+		}
-+
- 		/* only attach the tuner if the demod is there */
- 		if (adap->props.fe[i].tuner_attach != NULL)
- 			adap->props.fe[i].tuner_attach(adap);
-@@ -343,6 +361,10 @@ int dvb_usb_adapter_frontend_exit(struct dvb_usb_adapter *adap)
- 			dvb_unregister_frontend(adap->fe_adap[i].fe);
- 			dvb_frontend_detach(adap->fe_adap[i].fe);
- 		}
-+		if (adap->fe_adap[i].fe2 != NULL) {
-+			dvb_unregister_frontend(adap->fe_adap[i].fe2);
-+			dvb_frontend_detach(adap->fe_adap[i].fe2);
-+		}
- 	}
- 	adap->num_frontends_initialized = 0;
- 
-diff --git a/include/uapi/linux/dvb/frontend.h b/include/uapi/linux/dvb/frontend.h
-index 4f9b455..72df14c 100644
---- a/include/uapi/linux/dvb/frontend.h
-+++ b/include/uapi/linux/dvb/frontend.h
-@@ -54,6 +54,7 @@
-  *					automatically
-  * @FE_CAN_MUTE_TS:			Can stop spurious TS data output
-  */
-+
- enum fe_caps {
- 	FE_IS_STUPID			= 0,
- 	FE_CAN_INVERSION_AUTO		= 0x1,
-@@ -388,6 +388,12 @@ enum fe_modulation {
- 	APSK_32_L,
- 	APSK_64,
- 	APSK_64_L,
-+	APSK_128,
-+	APSK_256,
-+	APSK_128_L,
-+	APSK_256_L,
-+	APSK_1024,
-+	QAM_512,
- };
- 
- /**
-@@ -1057,4 +1057,43 @@ struct dvb_frontend_event {
- 
- #endif
- 
--#endif /*_DVBFRONTEND_H_*/
-+struct ecp3_info
-+{
-+	__u8 reg;
-+	__u32 data;
-+};
-+
-+struct mcu24cxx_info
-+{
-+	__u32 bassaddr;
-+	__u8 reg;
-+	__u32 data;
-+};
-+
-+struct usbi2c_access
-+{
-+	__u8 chip_addr;
-+	__u8 reg;
-+	__u8 num;
-+	__u8 buf[8];
-+};
-+
-+struct eeprom_info
-+{
-+	__u8 reg;
-+	__u8 data;
-+};
-+
-+#define FE_ECP3FW_READ    _IOR('o', 90, struct ecp3_info)
-+#define FE_ECP3FW_WRITE   _IOW('o', 91, struct ecp3_info)
-+
-+#define FE_24CXX_READ    _IOR('o', 92, struct mcu24cxx_info)
-+#define FE_24CXX_WRITE   _IOW('o', 93, struct mcu24cxx_info)
-+
-+#define FE_REGI2C_READ    _IOR('o', 94, struct usbi2c_access)
-+#define FE_REGI2C_WRITE   _IOW('o', 95, struct usbi2c_access)
-+
-+#define FE_EEPROM_READ    _IOR('o', 96, struct eeprom_info)
-+#define FE_EEPROM_WRITE   _IOW('o', 97, struct eeprom_info)
-+
-+#endif /* _DVBFRONTEND_H_ */
+ config DVB_TS2020
+ 	tristate "Montage Technology TS2020 based tuners"
+ 	depends on DVB_CORE && I2C
 diff --git a/drivers/media/dvb-frontends/Makefile b/drivers/media/dvb-frontends/Makefile
-index e917916..7045312 100644
+index a93146cb4..c9065ccac 100644
 --- a/drivers/media/dvb-frontends/Makefile
 +++ b/drivers/media/dvb-frontends/Makefile
-@@ -97,5 +97,6 @@
+@@ -96,6 +96,7 @@ obj-$(CONFIG_DVB_S5H1432) += s5h1432.o
+ obj-$(CONFIG_DVB_S921) += s921.o
  obj-$(CONFIG_DVB_SI2165) += si2165.o
  obj-$(CONFIG_DVB_SI2168) += si2168.o
 +obj-$(CONFIG_DVB_SI2183) += si2183.o
  obj-$(CONFIG_DVB_SI21XX) += si21xx.o
- obj-$(CONFIG_DVB_SP2) += sp2.o 
- obj-$(CONFIG_DVB_SP887X) += sp887x.o 
-diff --git a/drivers/media/usb/dvb-usb/Kconfig b/drivers/media/usb/dvb-usb/Kconfig
---- a/drivers/media/usb/dvb-usb/Kconfig
-+++ b/drivers/media/usb/dvb-usb/Kconfig
-@@ -295,6 +295,16 @@
-        help
-          Say Y here to support the Technisat USB2 DVB-S/S2 device
-
-+config DVB_USB_TBS5520SE
-+       tristate "Turbosight TBS5520SE DVB-T/T2/C/C2/S/S2/ISDB-T USB2.0 support"
-+       depends on DVB_USB
-+       select DVB_PLL if MEDIA_SUBDRV_AUTOSELECT
-+       select MEDIA_TUNER_AV201X if MEDIA_SUBDRV_AUTOSELECT
-+       select MEDIA_TUNER_SI2157 if MEDIA_SUBDRV_AUTOSELECT
-+       select DVB_SI2183 if MEDIA_SUBDRV_AUTOSELECT
-+       help
-+         Say Y here to support the Turbosight TBS5520SE USB2 DVB-T/T2/C/C2/S/S2/ISDB-T device
-+
- config DVB_USB_TTUSB2
-        tristate "Pinnacle 400e DVB-S USB2.0 support"
-        depends on DVB_USB
-diff --git a/drivers/media/tuners/Kconfig b/drivers/media/tuners/Kconfig
---- a/drivers/media/tuners/Kconfig
-+++ b/drivers/media/tuners/Kconfig
-@@ -297,4 +297,10 @@
-          This device is only used inside a SiP called together with a
-          demodulator for now.
-
-+config MEDIA_TUNER_AV201X
-+       tristate "Airoha Technology AV201x silicon tuner"
-+       depends on MEDIA_SUPPORT && I2C
-+       default m if !MEDIA_SUBDRV_AUTOSELECT
-+       help
-+         Airoha Technology AV201x silicon tuner driver.
- endmenu
-diff --git a/drivers/media/tuners/Makefile b/drivers/media/tuners/Makefile
-index 7b4f842..8b19236 100644
---- a/drivers/media/tuners/Makefile
-+++ b/drivers/media/tuners/Makefile
-@@ -36,6 +36,7 @@
- obj-$(CONFIG_MEDIA_TUNER_TDA18212) += tda18212.o
- obj-$(CONFIG_MEDIA_TUNER_TDA18218) += tda18218.o
- obj-$(CONFIG_MEDIA_TUNER_TDA18250) += tda18250.o
-+obj-$(CONFIG_MEDIA_TUNER_AV201X) += av201x.o
- obj-$(CONFIG_MEDIA_TUNER_TDA18271) += tda18271.o
- obj-$(CONFIG_MEDIA_TUNER_TDA827X) += tda827x.o
- obj-$(CONFIG_MEDIA_TUNER_TDA8290) += tda8290.o
-diff --git a/drivers/media/tuners/si2157.c b/drivers/media/tuners/si2157.c
-index fefb262..542b05f 100644
---- a/drivers/media/tuners/si2157.c
-+++ b/drivers/media/tuners/si2157.c
-@@ -35,7 +35,7 @@ static int si2157_cmd_execute(struct i2c_client *client, struct si2157_cmd *cmd)
- 
- 	if (cmd->rlen) {
- 		/* wait cmd execution terminate */
--		#define TIMEOUT 80
-+		#define TIMEOUT 500
- 		timeout = jiffies + msecs_to_jiffies(TIMEOUT);
- 		while (!time_after(jiffies, timeout)) {
- 			ret = i2c_master_recv(client, cmd->args, cmd->rlen);
-diff --git a/drivers/media/tuners/av201x.c b/drivers/media/tuners/av201x.c
---- a/drivers/media/tuners/av201x.c
-+++ b/drivers/media/tuners/av201x.c
-@@ -0,0 +1,313 @@
-+/*
-+ * AV201x Airoha Technology silicon tuner driver
-+ *
-+ * Copyright (C) 2014 Luis Alves <ljalvs@gmail.com>
-+ *
-+ *    This program is free software; you can redistribute it and/or modify
-+ *    it under the terms of the GNU General Public License as published by
-+ *    the Free Software Foundation; either version 2 of the License, or
-+ *    (at your option) any later version.
-+ *
-+ *    This program is distributed in the hope that it will be useful,
-+ *    but WITHOUT ANY WARRANTY; without even the implied warranty of
-+ *    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-+ *    GNU General Public License for more details.
-+ *
-+ *    You should have received a copy of the GNU General Public License along
-+ *    with this program; if not, write to the Free Software Foundation, Inc.,
-+ *    51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
-+ */
-+
-+#include "av201x.h"
-+#include "av201x_priv.h"
-+
-+/* write multiple (continuous) registers */
-+static int av201x_wrm(struct av201x_priv *priv, u8 *buf, int len)
-+{
-+	int ret;
-+	struct i2c_msg msg = {
-+		.addr = priv->cfg->i2c_address,
-+		.flags = 0, .buf = buf, .len = len };
-+
-+	dev_dbg(&priv->i2c->dev, "%s() i2c wrm @0x%02x (len=%d) ",
-+		__func__, buf[0], len);
-+
-+	ret = i2c_transfer(priv->i2c, &msg, 1);
-+	if (ret != 1) {
-+		dev_warn(&priv->i2c->dev,
-+			"%s: i2c wrm err(%i) @0x%02x (len=%d)\n",
-+			KBUILD_MODNAME, ret, buf[0], len);
-+		return ret < 0 ? ret : -EREMOTEIO;
-+	}
-+	return 0;
-+}
-+
-+/* write one register */
-+static int av201x_wr(struct av201x_priv *priv, u8 addr, u8 data)
-+{
-+	u8 buf[] = { addr, data };
-+	return av201x_wrm(priv, buf, 2);
-+}
-+
-+/* read multiple (continuous) registers starting at addr */
-+static int av201x_rdm(struct av201x_priv *priv, u8 addr, u8 *buf, int len)
-+{
-+	int ret;
-+	struct i2c_msg msg[] = {
-+		{ .addr = priv->cfg->i2c_address, .flags = 0,
-+			.buf = &addr, .len = 1 },
-+		{ .addr = priv->cfg->i2c_address, .flags = I2C_M_RD,
-+			.buf = buf, .len = len }
-+	};
-+
-+	dev_dbg(&priv->i2c->dev, "%s() i2c rdm @0x%02x (len=%d)\n",
-+		__func__, addr, len);
-+
-+	ret = i2c_transfer(priv->i2c, msg, 2);
-+	if (ret != 2) {
-+		dev_warn(&priv->i2c->dev,
-+			"%s: i2c rdm err(%i) @0x%02x (len=%d)\n",
-+			KBUILD_MODNAME, ret, addr, len);
-+		return ret < 0 ? ret : -EREMOTEIO;
-+	}
-+	return 0;
-+}
-+
-+/* read one register */
-+static int av201x_rd(struct av201x_priv *priv, u8 addr, u8 *data)
-+{
-+	return av201x_rdm(priv, addr, data, 1);
-+}
-+
-+/* read register, apply masks, write back */
-+static int av201x_regmask(struct av201x_priv *priv,
-+	u8 reg, u8 setmask, u8 clrmask)
-+{
-+	int ret;
-+	u8 b = 0;
-+	if (clrmask != 0xff) {
-+		ret = av201x_rd(priv, reg, &b);
-+		if (ret)
-+			return ret;
-+		b &= ~clrmask;
-+	}
-+	return av201x_wr(priv, reg, b | setmask);
-+}
-+
-+static int av201x_wrtable(struct av201x_priv *priv,
-+	struct av201x_regtable *regtable, int len)
-+{
-+	int ret, i;
-+
-+	for (i = 0; i < len; i++) {
-+		ret = av201x_regmask(priv, regtable[i].addr,
-+			regtable[i].setmask, regtable[i].clrmask);
-+		if (ret)
-+			return ret;
-+		if (regtable[i].sleep)
-+			msleep(regtable[i].sleep);
-+	}
-+	return 0;
-+}
-+
-+static void av201x_release(struct dvb_frontend *fe)
-+{
-+	struct av201x_priv *priv = fe->tuner_priv;
-+
-+	if (!priv)
-+		return;
-+	dev_dbg(&priv->i2c->dev, "%s()\n", __func__);
-+
-+	kfree(fe->tuner_priv);
-+	fe->tuner_priv = NULL;
-+}
-+
-+static int av201x_init(struct dvb_frontend *fe)
-+{
-+	struct av201x_priv *priv = fe->tuner_priv;
-+	int ret;
-+	dev_dbg(&priv->i2c->dev, "%s()\n", __func__);
-+
-+	ret = av201x_wrtable(priv, av201x_inittuner0,
-+		ARRAY_SIZE(av201x_inittuner0));
-+	if (ret)
-+		goto exit;
-+
-+	if (priv->cfg->id == ID_AV2011)
-+		ret = av201x_wrtable(priv, av201x_inittuner1a,
-+			ARRAY_SIZE(av201x_inittuner1a));
-+	else
-+		ret = av201x_wrtable(priv, av201x_inittuner1b,
-+			ARRAY_SIZE(av201x_inittuner1b));
-+	if (ret)
-+		goto exit;
-+
-+	ret = av201x_wrtable(priv, av201x_inittuner2,
-+		ARRAY_SIZE(av201x_inittuner2));
-+	if (ret)
-+		goto exit;
-+
-+	ret = av201x_wr(priv, REG_TUNER_CTRL, 0x96);
-+	if (!ret)
-+		msleep(120);
-+exit:
-+
-+	if (ret)
-+		dev_dbg(&priv->i2c->dev, "%s() failed\n", __func__);
-+	return ret;
-+}
-+
-+static int av201x_sleep(struct dvb_frontend *fe)
-+{
-+	struct av201x_priv *priv = fe->tuner_priv;
-+	int ret;
-+	dev_dbg(&priv->i2c->dev, "%s()\n", __func__);
-+
-+	ret = av201x_regmask(priv, REG_TUNER_CTRL, AV201X_SLEEP, 0);
-+	if (ret)
-+		dev_dbg(&priv->i2c->dev, "%s() failed\n", __func__);
-+	return ret;
-+}
-+
-+static int av201x_set_params(struct dvb_frontend *fe)
-+{
-+	struct av201x_priv *priv = fe->tuner_priv;
-+	struct dtv_frontend_properties *c = &fe->dtv_property_cache;
-+	u32 n, bw, bf;
-+	u8 buf[5];
-+	int ret;
-+
-+	dev_dbg(&priv->i2c->dev, "%s() delivery_system=%d frequency=%d " \
-+			"symbol_rate=%d\n", __func__,
-+			c->delivery_system, c->frequency, c->symbol_rate);
-+
-+	/*
-+	   ** PLL setup **
-+	   RF = (pll_N * ref_freq) / pll_M
-+	   pll_M = fixed 0x10000
-+	   PLL output is divided by 2
-+	   REG_FN = pll_M<24:0>
-+	*/
-+	buf[0] = REG_FN;
-+	n = DIV_ROUND_CLOSEST(c->frequency, priv->cfg->xtal_freq);
-+	buf[1] = (n > 0xff) ? 0xff : (u8) n;
-+	n = DIV_ROUND_CLOSEST((c->frequency / 1000) << 17, priv->cfg->xtal_freq / 1000);
-+	buf[2] = (u8) (n >> 9);
-+	buf[3] = (u8) (n >> 1);
-+	buf[4] = (u8) (((n << 7) & 0x80) | 0x50);
-+	ret = av201x_wrm(priv, buf, 5);
-+	if (ret)
-+		goto exit;
-+
-+	msleep(20);
-+
-+	/* set bandwidth */
-+	bw = (c->symbol_rate / 1000) * 135/200;
-+	if (c->symbol_rate < 6500000)
-+		bw += 6000;
-+	bw += 2000;
-+	bw = bw * 108 / 100;
-+
-+	/* check limits (4MHz < bw < 40MHz) */
-+	if (bw > 40000)
-+		bw = 40000;
-+	else if (bw < 4000)
-+		bw = 4000;
-+
-+	/* bandwidth step = 211kHz */
-+	bf = DIV_ROUND_CLOSEST(bw * 127, 21100);
-+	ret = av201x_wr(priv, REG_BWFILTER, (u8) bf);
-+	if (ret)
-+		goto exit;
-+
-+	/* enable fine tune agc */
-+	ret = av201x_wr(priv, REG_FT_CTRL, AV201X_FT_EN | AV201X_FT_BLK);
-+	if (ret)
-+		goto exit;
-+
-+	ret = av201x_wr(priv, REG_TUNER_CTRL, 0x96);
-+	if (!ret)
-+		msleep(20);
-+exit:
-+	if (ret)
-+		dev_dbg(&priv->i2c->dev, "%s() failed\n", __func__);
-+	return ret;
-+}
-+
-+static const int av201x_agc[] = { 0, 82, 100, 116, 140, 162, 173, 187, 210, 223, 254, 255 };
-+static const int av201x_level_dbm_10[] = { 90, -50, -263, -361, -463, -563, -661, -761, -861, -891, -904, -910 };
-+
-+static int av201x_get_rf_strength(struct dvb_frontend *fe, u16 *st)
-+{
-+	struct dtv_frontend_properties *c = &fe->dtv_property_cache;
-+	int if_agc, index, slope, level;
-+	const int *x = av201x_agc;
-+	const int *y = av201x_level_dbm_10;
-+	int table_length = ARRAY_SIZE(av201x_agc);
-+
-+	if_agc = clamp_t(int, *st, x[0], x[table_length - 1]);
-+	for (index = 1; index < table_length - 1; index++)
-+		if (if_agc <= x[index])
-+			break;
-+
-+	slope = ((y[index] - y[index - 1]) * 1000) /
-+		(x[index] - x[index - 1]);
-+	level = y[index - 1] +
-+		((if_agc - x[index - 1]) * slope + 500) / 1000;
-+	*st = 1000 + level / 10;
-+
-+	c->strength.len = 1;
-+	c->strength.stat[0].scale = FE_SCALE_DECIBEL;
-+	c->strength.stat[0].svalue = level * 100;
-+
-+	return 0;
-+}
-+
-+
-+static const struct dvb_tuner_ops av201x_tuner_ops = {
-+	.info = {
-+		.name           = "Airoha Technology AV201x",
-+		.frequency_min_hz = 850 * MHz,
-+		.frequency_max_hz = 2300 * MHz,
-+	},
-+
-+	.release = av201x_release,
-+
-+	.init = av201x_init,
-+	.sleep = av201x_sleep,
-+	.set_params = av201x_set_params,
-+	.get_rf_strength = av201x_get_rf_strength,
-+};
-+
-+struct dvb_frontend *av201x_attach(struct dvb_frontend *fe,
-+		struct av201x_config *cfg, struct i2c_adapter *i2c)
-+{
-+	struct av201x_priv *priv = NULL;
-+
-+	if (!fe || !cfg || !i2c || !cfg->xtal_freq)
-+		return NULL;
-+
-+	priv = kzalloc(sizeof(*priv), GFP_KERNEL);
-+	if (!priv) {
-+		dev_dbg(&i2c->dev, "%s() attach failed\n", __func__);
-+		return NULL;
-+	}
-+
-+	priv->cfg = cfg;
-+	priv->i2c = i2c;
-+
-+	dev_info(&priv->i2c->dev,
-+		"%s: Airoha Technology AV201x successfully attached\n",
-+		KBUILD_MODNAME);
-+
-+	memcpy(&fe->ops.tuner_ops, &av201x_tuner_ops,
-+			sizeof(struct dvb_tuner_ops));
-+
-+	fe->tuner_priv = priv;
-+	return fe;
-+}
-+EXPORT_SYMBOL_GPL(av201x_attach);
-+
-+MODULE_DESCRIPTION("Airoha Technology AV201x silicon tuner driver");
-+MODULE_AUTHOR("Luis Alves <ljalvs@gmail.com>");
-+MODULE_LICENSE("GPL");
-diff --git a/drivers/media/tuners/av201x.h b/drivers/media/tuners/av201x.h
---- a/drivers/media/tuners/av201x.h
-+++ b/drivers/media/tuners/av201x.h
-@@ -0,0 +1,55 @@
-+/*
-+ * AV201x Airoha Technology silicon tuner driver
-+ *
-+ * Copyright (C) 2014 Luis Alves <ljalvs@gmail.com>
-+ *
-+ *    This program is free software; you can redistribute it and/or modify
-+ *    it under the terms of the GNU General Public License as published by
-+ *    the Free Software Foundation; either version 2 of the License, or
-+ *    (at your option) any later version.
-+ *
-+ *    This program is distributed in the hope that it will be useful,
-+ *    but WITHOUT ANY WARRANTY; without even the implied warranty of
-+ *    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-+ *    GNU General Public License for more details.
-+ *
-+ *    You should have received a copy of the GNU General Public License along
-+ *    with this program; if not, write to the Free Software Foundation, Inc.,
-+ *    51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
-+ */
-+
-+#ifndef AV201X_H
-+#define AV201X_H
-+
-+#include <linux/kconfig.h>
-+#include <media/dvb_frontend.h>
-+
-+typedef enum av201x_id {
-+	ID_AV2011,
-+	ID_AV2012,
-+	ID_AV2018,
-+} av201x_id_t;
-+
-+struct av201x_config {
-+	/* tuner i2c address */
-+	u8 i2c_address;
-+	/* tuner type */
-+	av201x_id_t id;
-+
-+	/* crystal freq in kHz */
-+	u32 xtal_freq;
-+};
-+
-+#if IS_REACHABLE(CONFIG_MEDIA_TUNER_AV201X)
-+extern struct dvb_frontend *av201x_attach(struct dvb_frontend *fe,
-+		struct av201x_config *cfg, struct i2c_adapter *i2c);
-+#else
-+static inline struct dvb_frontend *av201x_attach(struct dvb_frontend *fe,
-+		struct av201x_config *cfg, struct i2c_adapter *i2c)
-+{
-+	printk(KERN_WARNING "%s: driver disabled by Kconfig\n", __func__);
-+	return NULL;
-+}
-+#endif
-+
-+#endif /* AV201X_H */
-diff --git a/drivers/media/tuners/av201x_priv.h b/drivers/media/tuners/av201x_priv.h
---- a/drivers/media/tuners/av201x_priv.h
-+++ b/drivers/media/tuners/av201x_priv.h
-@@ -0,0 +1,110 @@
-+/*
-+ * AV201x Airoha Technology silicon tuner driver
-+ *
-+ * Copyright (C) 2014 Luis Alves <ljalvs@gmail.com>
-+ *
-+ *    This program is free software; you can redistribute it and/or modify
-+ *    it under the terms of the GNU General Public License as published by
-+ *    the Free Software Foundation; either version 2 of the License, or
-+ *    (at your option) any later version.
-+ *
-+ *    This program is distributed in the hope that it will be useful,
-+ *    but WITHOUT ANY WARRANTY; without even the implied warranty of
-+ *    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-+ *    GNU General Public License for more details.
-+ *
-+ *    You should have received a copy of the GNU General Public License along
-+ *    with this program; if not, write to the Free Software Foundation, Inc.,
-+ *    51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
-+ */
-+
-+#ifndef AV201X_PRIV_H
-+#define AV201X_PRIV_H
-+
-+struct av201x_priv {
-+	struct av201x_config *cfg;
-+	struct i2c_adapter *i2c;
-+};
-+
-+enum av201x_regs_addr {
-+	REG_FN		= 0x00,
-+	REG_BWFILTER	= 0x05,
-+	REG_TUNER_STAT	= 0x0b,
-+	REG_TUNER_CTRL	= 0x0c,
-+	REG_FT_CTRL	= 0x25,
-+};
-+
-+/* REG_TUNER_STAT */
-+#define AV201X_PLLLOCK		(1<<0)
-+
-+/* REG_TUNER_CTRL */
-+#define AV201X_SLEEP		(1<<5)
-+#define AV201X_RFLP		(1<<6)
-+
-+/* REG_FT_CTRL */
-+#define AV201X_FT_EN		(1<<1)
-+#define AV201X_FT_BLK		(1<<2)
-+
-+struct av201x_regtable {
-+	u8 addr;
-+	u8 setmask;
-+	u8 clrmask;
-+	int sleep;
-+};
-+
-+static struct av201x_regtable av201x_inittuner0[] = {
-+	{0x00, 0x38, 0xff, 0},
-+	{0x01, 0x00, 0xff, 0},
-+	{0x02, 0x00, 0xff, 0},
-+	{0x03, 0x50, 0xff, 0},
-+	{0x04, 0x1f, 0xff, 0},
-+	{0x05, 0xa3, 0xff, 0},
-+	{0x06, 0xfd, 0xff, 0},
-+	{0x07, 0x58, 0xff, 0},
-+	{0x08, 0x36, 0xff, 0},
-+	{0x09, 0xc2, 0xff, 0},
-+	{0x0a, 0x88, 0xff, 0},
-+	{0x0b, 0xb4, 0xff, 20},
-+	{0x0d, 0x40, 0xff, 0},
-+};
-+
-+static struct av201x_regtable av201x_inittuner1a[] = {
-+	{0x0e, 0x94, 0xff, 0},
-+	{0x0f, 0x9a, 0xff, 0},
-+};
-+
-+static struct av201x_regtable av201x_inittuner1b[] = {
-+	{0x0e, 0x5b, 0xff, 0},
-+	{0x0f, 0x6a, 0xff, 0},
-+};
-+
-+static struct av201x_regtable av201x_inittuner2[] = {
-+	{0x10, 0x66, 0xff, 0},
-+	{0x11, 0x40, 0xff, 0},
-+	{0x12, 0x80, 0xff, 0},
-+	{0x13, 0x2b, 0xff, 0},
-+	{0x14, 0x6a, 0xff, 0},
-+	{0x15, 0x50, 0xff, 0},
-+	{0x16, 0x91, 0xff, 0},
-+	{0x17, 0x27, 0xff, 0},
-+	{0x18, 0x8f, 0xff, 0},
-+	{0x19, 0xcc, 0xff, 0},
-+	{0x1a, 0x21, 0xff, 0},
-+	{0x1b, 0x10, 0xff, 0},
-+	{0x1c, 0x80, 0xff, 0},
-+	{0x1d, 0x02, 0xff, 0},
-+	{0x1e, 0xf5, 0xff, 0},
-+	{0x1f, 0x7f, 0xff, 0},
-+	{0x20, 0x4a, 0xff, 0},
-+	{0x21, 0x9b, 0xff, 0},
-+	{0x22, 0xe0, 0xff, 0},
-+	{0x23, 0xe0, 0xff, 0},
-+	{0x24, 0x36, 0xff, 0},
-+	{0x25, 0x00, 0xff, 0},
-+	{0x26, 0xab, 0xff, 0},
-+	{0x27, 0x97, 0xff, 0},
-+	{0x28, 0xc5, 0xff, 0},
-+	{0x29, 0xa8, 0xff, 20},
-+};
-+
-+#endif /* AV201X_PRIV_H */
+ obj-$(CONFIG_DVB_SP2) += sp2.o
+ obj-$(CONFIG_DVB_SP887X) += sp887x.o
 diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/si2183.c
---- a/drivers/media/dvb-frontends/si2183.c
+new file mode 100644
+index 000000000..b8dbf3be7
+--- /dev/null
 +++ b/drivers/media/dvb-frontends/si2183.c
-@@ -0,0 +1,1865 @@
+@@ -0,0 +1,1977 @@
 +/*
 + * Silicon Labs Si2183(2) DVB-T/T2/C/C2/S/S2 demodulator driver
 + *
@@ -914,10 +233,7 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +#include <media/dvb_frontend.h>
 +#include <linux/firmware.h>
 +#include <linux/i2c-mux.h>
-+// RAJ 241127 force include
 +#include <linux/version.h>
-+// RAJ 2507025 uncomment for LE 12
-+//#define LINUX_VERSION_CODE KERNEL_VERSION(3, 6, 9)
 +
 +#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 7, 0)
 +#define SI2183_USE_I2C_MUX
@@ -944,7 +260,8 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +
 +static const struct dvb_frontend_ops si2183_ops;
 +
-+LIST_HEAD(silist);
++static LIST_HEAD(silist);
++static DEFINE_MUTEX(silist_mutex);
 +
 +struct si_base {
 +	struct mutex i2c_mutex;
@@ -971,6 +288,8 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +	enum fe_status fe_status;
 +	u8 stat_resp;
 +	u16 snr;
++	u32 ber;
++	unsigned long stats_next;
 +	bool fw_loaded;
 +	u8 ts_mode;
 +	bool ts_clock_inv;
@@ -1111,7 +430,6 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +	ret = si2183_cmd_execute(client, &cmd);
 +	*val = (cmd.args[2] | (cmd.args[3] << 8));
 +	return ret;
-+ 		return ret;
 +}
 +#if 0
 +static int si2183_get_prop(struct i2c_client *client, u16 prop, u16 *val)
@@ -1130,6 +448,137 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +	return ret;
 +}
 +#endif
++
++static void si2183_stats_reset(struct dvb_frontend *fe)
++{
++	struct i2c_client *client = fe->demodulator_priv;
++	struct si2183_dev *dev = i2c_get_clientdata(client);
++	struct dtv_frontend_properties *c = &fe->dtv_property_cache;
++
++	dev->ber = 0;
++	dev->stats_next = jiffies;
++
++	c->cnr.len = 1;
++	c->cnr.stat[0].scale = FE_SCALE_NOT_AVAILABLE;
++
++	/*
++	 * Keep the error counters at FE_SCALE_COUNTER even while unlocked:
++	 * Tvheadend permanently disables a stat for the whole mux session if
++	 * it ever reads it as FE_SCALE_NOT_AVAILABLE before lock.
++	 */
++	c->pre_bit_error.len = 1;
++	c->pre_bit_error.stat[0].scale = FE_SCALE_COUNTER;
++	c->pre_bit_error.stat[0].uvalue = 0;
++	c->pre_bit_count.len = 1;
++	c->pre_bit_count.stat[0].scale = FE_SCALE_COUNTER;
++	c->pre_bit_count.stat[0].uvalue = 0;
++	c->post_bit_error.len = 1;
++	c->post_bit_error.stat[0].scale = FE_SCALE_COUNTER;
++	c->post_bit_error.stat[0].uvalue = 0;
++	c->post_bit_count.len = 1;
++	c->post_bit_count.stat[0].scale = FE_SCALE_COUNTER;
++	c->post_bit_count.stat[0].uvalue = 0;
++	c->block_error.len = 1;
++	c->block_error.stat[0].scale = FE_SCALE_COUNTER;
++	c->block_error.stat[0].uvalue = 0;
++	/* the firmware has no block total */
++	c->block_count.len = 0;
++}
++
++/*
++ * Update the DVBv5 error statistics. Called from read_status().
++ *
++ * The two firmware commands below each cost a USB control transfer round
++ * trip on a bridge that also carries the TS stream, and read_status() runs
++ * several times a second (kernel frontend thread plus userspace polling).
++ * The counters are cumulative and the UCB read resets the firmware counter,
++ * so nothing is lost by reading at most once per second.
++ *
++ * BER (cmd 0x82): the firmware returns an exponent [0..8] in args[1] and a
++ * mantissa [0..255] in args[2]; BER = mantissa * 10^-exponent. This is mapped
++ * to mantissa * 10^(8 - exponent) errors out of 10^8 bits per sample, so
++ * error/count gives the BER. The Si2168 driver reports this measurement as
++ * post_bit_*; it is also published as pre_bit_* because that is what
++ * Tvheadend reads. The pre counters are deliberately NOT monotonic: they
++ * hold the latest sample only, to stay inside the 32 bit ints Tvheadend
++ * stores them in. post_bit_* are running totals as the DVBv5 API describes.
++ *
++ * UCB (cmd 0x84, reset bit set, as in the Si2168 driver): 16 bit uncorrected
++ * block count since the previous read, added to the DVBv5 counter.
++ * The firmware does not report a block total, so block_count has len 0.
++ */
++static void si2183_update_stats(struct dvb_frontend *fe, enum fe_status status)
++{
++	struct i2c_client *client = fe->demodulator_priv;
++	struct si2183_dev *dev = i2c_get_clientdata(client);
++	struct dtv_frontend_properties *c = &fe->dtv_property_cache;
++	struct si2183_cmd cmd;
++	u64 errors;
++	u32 exp, i;
++	u16 raw;
++	int ret;
++
++	if (!(status & FE_HAS_LOCK)) {
++		/* no valid measurement window: pre counters empty, cumulative ones held */
++		c->pre_bit_error.stat[0].uvalue = 0;
++		c->pre_bit_count.stat[0].uvalue = 0;
++		dev->ber = 0;
++		dev->stats_next = jiffies;
++		return;
++	}
++
++	if (time_before(jiffies, dev->stats_next))
++		return;
++	dev->stats_next = jiffies + HZ;
++
++	/* BER */
++	memcpy(cmd.args, "\x82\x00", 2);
++	cmd.wlen = 2;
++	cmd.rlen = 3;
++	ret = si2183_cmd_execute(client, &cmd);
++	if (ret) {
++		dev_dbg(&client->dev, "read ber failed=%d\n", ret);
++	} else {
++		dev_dbg(&client->dev, "ber raw=%*ph\n", cmd.rlen, cmd.args);
++		exp = min_t(u32, cmd.args[1], 8);
++		errors = cmd.args[2];
++		for (i = exp; i < 8; i++)
++			errors *= 10;
++
++		dev->ber = (u32)min_t(u64, errors, U32_MAX);
++		/*
++		 * pre counters: latest measurement window only (errors out of
++		 * 10^8 bits), so error/count is the BER and both stay inside
++		 * the 32 bit ints Tvheadend stores them in. post counters are
++		 * cumulative as the DVBv5 API describes.
++		 */
++		c->pre_bit_error.stat[0].scale = FE_SCALE_COUNTER;
++		c->pre_bit_error.stat[0].uvalue = min_t(u64, errors, 100000000ULL);
++		c->pre_bit_count.stat[0].scale = FE_SCALE_COUNTER;
++		c->pre_bit_count.stat[0].uvalue = 100000000ULL;
++		c->post_bit_error.stat[0].scale = FE_SCALE_COUNTER;
++		c->post_bit_error.stat[0].uvalue += errors;
++		c->post_bit_count.stat[0].scale = FE_SCALE_COUNTER;
++		c->post_bit_count.stat[0].uvalue += 100000000ULL;
++	}
++
++	/* UCB: 0x84 with the reset bit set returns the count since the last read */
++	memcpy(cmd.args, "\x84\x01", 2);
++	cmd.wlen = 2;
++	cmd.rlen = 3;
++	ret = si2183_cmd_execute(client, &cmd);
++	if (ret) {
++		dev_dbg(&client->dev, "read ucb failed=%d\n", ret);
++	} else {
++		raw = ((u16)cmd.args[2] << 8) | cmd.args[1];
++		dev_dbg(&client->dev, "ucb raw=%*ph -> %u\n", cmd.rlen, cmd.args, raw);
++		/* the firmware sometimes returns a bogus value (as seen on Si2168) */
++		if (raw == 0xffff)
++			raw = 0;
++		c->block_error.stat[0].scale = FE_SCALE_COUNTER;
++		c->block_error.stat[0].uvalue += raw;
++	}
++}
 +
 +static int si2183_read_status(struct dvb_frontend *fe, enum fe_status *status)
 +{
@@ -1208,19 +657,18 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +	switch ((dev->stat_resp >> 1) & 0x03) {
 +	case 0x01:
 +		*status = FE_HAS_SIGNAL | FE_HAS_CARRIER;
++		c->cnr.len = 1;
 +		c->cnr.stat[0].scale = FE_SCALE_NOT_AVAILABLE;
 +		break;
 +	case 0x03:
 +		*status = FE_HAS_SIGNAL | FE_HAS_CARRIER | FE_HAS_VITERBI |
 +				FE_HAS_SYNC | FE_HAS_LOCK;
-+		dev->snr *= cmd.args[3] * 164;
++		dev->snr = min_t(u32, dev->snr * cmd.args[3] * 164, 0xffff);
 +		c->cnr.len = 2;
 +		c->cnr.stat[0].scale = FE_SCALE_DECIBEL;
 +		c->cnr.stat[0].svalue = (s64) cmd.args[3] * 250;
 +		c->cnr.stat[1].scale = FE_SCALE_RELATIVE;
 +		c->cnr.stat[1].uvalue = dev->snr;
-+		if (c->cnr.stat[1].uvalue > 0xffff)
-+			c->cnr.stat[1].uvalue = 0xffff;
 +
 +
 +		// writing missing properties
@@ -1251,16 +699,16 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +			c->modulation = APSK_16;
 +			break;
 +			case 0x17:
-+			c->modulation = APSK_8_L;	// RAJ 241127 was --> APSK_8L;
++			c->modulation = APSK_8_L;
 +			break;
 +			case 0x18:
-+			c->modulation = APSK_16_L;	// RAJ 241127 was --> APSK_16L;
++			c->modulation = APSK_16_L;
 +			break;
 +			case 0x15:
 +			c->modulation = APSK_32;
 +			break;
 +			case 0x19:
-+			c->modulation = APSK_32_L;	// RAJ 241127 was --> APSK_32L;
++			c->modulation = APSK_32_L;
 +			break;
 +			case 0x1a:
 +			c->modulation = APSK_32;
@@ -1421,11 +869,14 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +		}			
 +		break;
 +	default:
++		c->cnr.len = 1;
 +		c->cnr.stat[0].scale = FE_SCALE_NOT_AVAILABLE;
 +		break;
 +	}
 +	
 +	dev->fe_status = *status;
++
++	si2183_update_stats(fe, *status);
 +
 +	dev_dbg(&client->dev, "status=%02x args=%*ph\n",
 +			*status, cmd.rlen, cmd.args); 
@@ -1437,39 +888,43 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +		cmd.rlen = 3;
 +		ret = si2183_cmd_execute(client, &cmd);
 +		if (ret) {
-+			dev_err(&client->dev, "read_status fe%d cmd_exec failed=%d\n", fe->id, ret);
-+			goto err;
-+		}
-+		dev_dbg(&client->dev, "status=%02x args=%*ph\n",
-+			*status, cmd.rlen, cmd.args);
++			/* signal strength is informational: do not lose the lock status */
++			dev_dbg(&client->dev, "read agc fe%d failed=%d\n", fe->id, ret);
++			ret = 0;
++		} else {
++			dev_dbg(&client->dev, "status=%02x args=%*ph\n",
++				*status, cmd.rlen, cmd.args);
 +
-+		agc = cmd.args[1];
-+		ret = fe->ops.tuner_ops.get_rf_strength(fe, &agc);
-+		if (ret)
-+			goto err;
++			agc = cmd.args[1];
++			ret = fe->ops.tuner_ops.get_rf_strength(fe, &agc);
++			if (ret) {
++				dev_dbg(&client->dev, "get rf strength failed=%d\n", ret);
++				ret = 0;
++			}
++		}
 +	}
 +
-+	if ( c->strength.len == 1 && c->strength.stat[0].scale == FE_SCALE_DECIBEL) {
-+		c->strength.len ++;
++	if (c->strength.len == 1 && c->strength.stat[0].scale == FE_SCALE_DECIBEL) {
++		s32 rel = ((100000 + (s32)c->strength.stat[0].svalue) / 1000) * 656;
++
++		c->strength.len = 2;
 +		c->strength.stat[1].scale = FE_SCALE_RELATIVE;
-+		c->strength.stat[1].svalue = ((100000 + (s32)c->strength.stat[0].svalue) / 1000) * 656;
-+    }
++		c->strength.stat[1].uvalue = clamp(rel, 0, 0xffff);
++	}
 +
 +	return 0;
 +err:
-+	dev_err(&client->dev, "read_status failed=%d\n", ret);
++	if (ret != -EAGAIN)
++		dev_err(&client->dev, "read_status failed=%d\n", ret);
 +	return ret;
 +}
 +
 +static int si2183_read_snr(struct dvb_frontend *fe, u16 *snr)
 +{
-+	struct dtv_frontend_properties *c = &fe->dtv_property_cache;
-+	int i;
-+
-+	*snr = 0;
-+	for (i=0; i < c->cnr.len; i++)
-+		if (c->cnr.stat[i].scale == FE_SCALE_RELATIVE)
-+		  *snr = (u16)c->cnr.stat[i].uvalue;
++	struct i2c_client *client = fe->demodulator_priv;
++	struct si2183_dev *dev = i2c_get_clientdata(client);
++	
++	*snr = (dev->fe_status & FE_HAS_LOCK) ? dev->snr : 0;
 +
 +	return 0;
 +}
@@ -1485,7 +940,7 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +		if (c->strength.stat[i].scale == FE_SCALE_RELATIVE)
 +			*strength = (u16)c->strength.stat[i].uvalue;
 +		else if (c->strength.stat[i].scale == FE_SCALE_DECIBEL)
-+			*strength = ((100000 + (s32)c->strength.stat[i].svalue)/1000) * 656;
++			*strength = clamp(((100000 + (s32)c->strength.stat[i].svalue)/1000) * 656, 0, 0xffff);
 +	}
 +
 +	return 0;
@@ -1495,51 +950,21 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +{
 +	struct i2c_client *client = fe->demodulator_priv;
 +	struct si2183_dev *dev = i2c_get_clientdata(client);
-+	struct si2183_cmd cmd;
-+	int ret;
-+	
-+	if (dev->fe_status & FE_HAS_LOCK) {
-+		memcpy(cmd.args, "\x82\x00", 2);
-+		cmd.wlen = 2;
-+		cmd.rlen = 3;
-+		ret = si2183_cmd_execute(client, &cmd);
-+		if (ret) {
-+			dev_err(&client->dev, "read_ber fe%d cmd_exec failed=%d\n", fe->id, ret);
-+			goto err;
-+		}
-+		*ber = (u32)cmd.args[2] * cmd.args[1] & 0xf;
-+	} else *ber = 1;
++
++	/* units of 1e-8, taken from the last read_status() poll */
++	*ber = (dev->fe_status & FE_HAS_LOCK) ? dev->ber : 0;
 +
 +	return 0;
-+err:
-+	dev_err(&client->dev, "read_ber failed=%d\n", ret);
-+	return ret;
 +}
 +
 +static int si2183_read_ucblocks(struct dvb_frontend *fe, u32 *ucblocks)
 +{
-+	struct i2c_client *client = fe->demodulator_priv;
-+	struct si2183_dev *dev = i2c_get_clientdata(client);
-+	struct si2183_cmd cmd;
-+	int ret;
-+	
-+	if (dev->stat_resp & 0x10) {
-+		memcpy(cmd.args, "\x84\x00", 2);
-+		cmd.wlen = 2;
-+		cmd.rlen = 3;
-+		ret = si2183_cmd_execute(client, &cmd);
-+		if (ret) {
-+		dev_err(&client->dev, "read_ucblocks fe%d cmd_exec failed=%d\n", fe->id, ret);
-+			goto err;
-+		}
++	struct dtv_frontend_properties *c = &fe->dtv_property_cache;
 +
-+		*ucblocks = (u16)cmd.args[2] << 8 | cmd.args[1];
-+	} else 	*ucblocks = 0;
++	*ucblocks = (c->block_error.stat[0].scale == FE_SCALE_COUNTER) ?
++			(u32)c->block_error.stat[0].uvalue : 0;
 +
 +	return 0;
-+err:
-+	dev_err(&client->dev, "read_ucblocks failed=%d\n", ret);
-+	return ret;
 +}
 +
 +
@@ -1999,6 +1424,7 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +	}
 +
 +	dev->delivery_system = c->delivery_system;
++	si2183_stats_reset(fe);
 +	return 0;
 +err:
 +	dev_err(&client->dev, "set_params failed=%d\n", ret);
@@ -2009,7 +1435,6 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +{
 +	struct i2c_client *client = fe->demodulator_priv;
 +	struct si2183_dev *dev = i2c_get_clientdata(client);
-+	struct dtv_frontend_properties *c = &fe->dtv_property_cache;
 +	int ret = 0, len, remaining;
 +	const struct firmware *fw;
 +	const char *fw_name;
@@ -2024,8 +1449,7 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +		return 0;
 +	}
 +
-+	c->cnr.len = 1;
-+	c->cnr.stat[0].scale = FE_SCALE_DECIBEL;
++	si2183_stats_reset(fe);
 +
 +	/* initialize */
 +	memcpy(cmd.args, "\xc0\x12\x00\x0c\x00\x0d\x16\x00\x00\x00\x00\x00\x00", 13);	
@@ -2114,7 +1538,7 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +
 +	for (remaining = fw->size; remaining > 0; remaining -= 17) {
 +		len = fw->data[fw->size - remaining];
-+		if (len > SI2183_ARGLEN) {
++		if (len > SI2183_ARGLEN || len + 1 > remaining) {
 +			ret = -EINVAL;
 +			break;
 +		}
@@ -2627,6 +2051,7 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +		goto err;
 +	}
 +
++	mutex_lock(&silist_mutex);
 +	base = match_base(client->adapter, client->addr);
 +	if (base) {
 +		base->count++;
@@ -2674,6 +2099,8 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +#endif
 +	}
 +
++	mutex_unlock(&silist_mutex);
++
 +	/* create dvb_frontend */
 +	memcpy(&dev->fe.ops, &si2183_ops, sizeof(struct dvb_frontend_ops));
 +	dev->fe.demodulator_priv = client;
@@ -2708,8 +2135,10 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +	dev_info(&client->dev, "Silicon Labs Si2183 successfully attached\n");
 +	return 0;
 +err_base_kfree:
++	list_del(&base->silist);
 +	kfree(base);
 +err_kfree:
++	mutex_unlock(&silist_mutex);
 +	kfree(dev);
 +err:
 +	dev_dbg(&client->dev, "probe failed=%d\n", ret);
@@ -2722,6 +2151,7 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +
 +	dev_dbg(&client->dev, "\n");
 +
++	mutex_lock(&silist_mutex);
 +	dev->base->count--;
 +	if (dev->base->count == 0) {
 +#ifdef SI2183_USE_I2C_MUX
@@ -2734,6 +2164,7 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +		list_del(&dev->base->silist);
 +		kfree(dev->base);
 +	}
++	mutex_unlock(&silist_mutex);
 +
 +	dev->fe.ops.release = NULL;
 +	dev->fe.demodulator_priv = NULL;
@@ -2762,7 +2193,9 @@ diff --git a/drivers/media/dvb-frontends/si2183.c b/drivers/media/dvb-frontends/
 +MODULE_DESCRIPTION("Silicon Labs Si2183 DVB-T/T2/C/C2/S/S2 demodulator driver");
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/media/dvb-frontends/si2183.h b/drivers/media/dvb-frontends/si2183.h
---- a/drivers/media/dvb-frontends/si2183.h
+new file mode 100644
+index 000000000..17a556c06
+--- /dev/null
 +++ b/drivers/media/dvb-frontends/si2183.h
 @@ -0,0 +1,66 @@
 +/*
@@ -2831,10 +2264,635 @@ diff --git a/drivers/media/dvb-frontends/si2183.h b/drivers/media/dvb-frontends/
 +};
 +
 +#endif
+diff --git a/drivers/media/tuners/Kconfig b/drivers/media/tuners/Kconfig
+index 0c01b0298..a0fe59ac5 100644
+--- a/drivers/media/tuners/Kconfig
++++ b/drivers/media/tuners/Kconfig
+@@ -297,4 +297,10 @@ config MEDIA_TUNER_XC5000
+ 	  This device is only used inside a SiP called together with a
+ 	  demodulator for now.
+ 
++config MEDIA_TUNER_AV201X
++       tristate "Airoha Technology AV201x silicon tuner"
++       depends on MEDIA_SUPPORT && I2C
++       default m if !MEDIA_SUBDRV_AUTOSELECT
++       help
++         Airoha Technology AV201x silicon tuner driver.
+ endmenu
+diff --git a/drivers/media/tuners/Makefile b/drivers/media/tuners/Makefile
+index bd350a285..af7d80db8 100644
+--- a/drivers/media/tuners/Makefile
++++ b/drivers/media/tuners/Makefile
+@@ -36,6 +36,7 @@ obj-$(CONFIG_MEDIA_TUNER_SIMPLE) += tuner-types.o
+ obj-$(CONFIG_MEDIA_TUNER_TDA18212) += tda18212.o
+ obj-$(CONFIG_MEDIA_TUNER_TDA18218) += tda18218.o
+ obj-$(CONFIG_MEDIA_TUNER_TDA18250) += tda18250.o
++obj-$(CONFIG_MEDIA_TUNER_AV201X) += av201x.o
+ obj-$(CONFIG_MEDIA_TUNER_TDA18271) += tda18271.o
+ obj-$(CONFIG_MEDIA_TUNER_TDA827X) += tda827x.o
+ obj-$(CONFIG_MEDIA_TUNER_TDA8290) += tda8290.o
+diff --git a/drivers/media/tuners/av201x.c b/drivers/media/tuners/av201x.c
+new file mode 100644
+index 000000000..5880c684d
+--- /dev/null
++++ b/drivers/media/tuners/av201x.c
+@@ -0,0 +1,313 @@
++/*
++ * AV201x Airoha Technology silicon tuner driver
++ *
++ * Copyright (C) 2014 Luis Alves <ljalvs@gmail.com>
++ *
++ *    This program is free software; you can redistribute it and/or modify
++ *    it under the terms of the GNU General Public License as published by
++ *    the Free Software Foundation; either version 2 of the License, or
++ *    (at your option) any later version.
++ *
++ *    This program is distributed in the hope that it will be useful,
++ *    but WITHOUT ANY WARRANTY; without even the implied warranty of
++ *    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ *    GNU General Public License for more details.
++ *
++ *    You should have received a copy of the GNU General Public License along
++ *    with this program; if not, write to the Free Software Foundation, Inc.,
++ *    51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
++ */
++
++#include "av201x.h"
++#include "av201x_priv.h"
++
++/* write multiple (continuous) registers */
++static int av201x_wrm(struct av201x_priv *priv, u8 *buf, int len)
++{
++	int ret;
++	struct i2c_msg msg = {
++		.addr = priv->cfg->i2c_address,
++		.flags = 0, .buf = buf, .len = len };
++
++	dev_dbg(&priv->i2c->dev, "%s() i2c wrm @0x%02x (len=%d) ",
++		__func__, buf[0], len);
++
++	ret = i2c_transfer(priv->i2c, &msg, 1);
++	if (ret != 1) {
++		dev_warn(&priv->i2c->dev,
++			"%s: i2c wrm err(%i) @0x%02x (len=%d)\n",
++			KBUILD_MODNAME, ret, buf[0], len);
++		return ret < 0 ? ret : -EREMOTEIO;
++	}
++	return 0;
++}
++
++/* write one register */
++static int av201x_wr(struct av201x_priv *priv, u8 addr, u8 data)
++{
++	u8 buf[] = { addr, data };
++	return av201x_wrm(priv, buf, 2);
++}
++
++/* read multiple (continuous) registers starting at addr */
++static int av201x_rdm(struct av201x_priv *priv, u8 addr, u8 *buf, int len)
++{
++	int ret;
++	struct i2c_msg msg[] = {
++		{ .addr = priv->cfg->i2c_address, .flags = 0,
++			.buf = &addr, .len = 1 },
++		{ .addr = priv->cfg->i2c_address, .flags = I2C_M_RD,
++			.buf = buf, .len = len }
++	};
++
++	dev_dbg(&priv->i2c->dev, "%s() i2c rdm @0x%02x (len=%d)\n",
++		__func__, addr, len);
++
++	ret = i2c_transfer(priv->i2c, msg, 2);
++	if (ret != 2) {
++		dev_warn(&priv->i2c->dev,
++			"%s: i2c rdm err(%i) @0x%02x (len=%d)\n",
++			KBUILD_MODNAME, ret, addr, len);
++		return ret < 0 ? ret : -EREMOTEIO;
++	}
++	return 0;
++}
++
++/* read one register */
++static int av201x_rd(struct av201x_priv *priv, u8 addr, u8 *data)
++{
++	return av201x_rdm(priv, addr, data, 1);
++}
++
++/* read register, apply masks, write back */
++static int av201x_regmask(struct av201x_priv *priv,
++	u8 reg, u8 setmask, u8 clrmask)
++{
++	int ret;
++	u8 b = 0;
++	if (clrmask != 0xff) {
++		ret = av201x_rd(priv, reg, &b);
++		if (ret)
++			return ret;
++		b &= ~clrmask;
++	}
++	return av201x_wr(priv, reg, b | setmask);
++}
++
++static int av201x_wrtable(struct av201x_priv *priv,
++	struct av201x_regtable *regtable, int len)
++{
++	int ret, i;
++
++	for (i = 0; i < len; i++) {
++		ret = av201x_regmask(priv, regtable[i].addr,
++			regtable[i].setmask, regtable[i].clrmask);
++		if (ret)
++			return ret;
++		if (regtable[i].sleep)
++			msleep(regtable[i].sleep);
++	}
++	return 0;
++}
++
++static void av201x_release(struct dvb_frontend *fe)
++{
++	struct av201x_priv *priv = fe->tuner_priv;
++
++	if (!priv)
++		return;
++	dev_dbg(&priv->i2c->dev, "%s()\n", __func__);
++
++	kfree(fe->tuner_priv);
++	fe->tuner_priv = NULL;
++}
++
++static int av201x_init(struct dvb_frontend *fe)
++{
++	struct av201x_priv *priv = fe->tuner_priv;
++	int ret;
++	dev_dbg(&priv->i2c->dev, "%s()\n", __func__);
++
++	ret = av201x_wrtable(priv, av201x_inittuner0,
++		ARRAY_SIZE(av201x_inittuner0));
++	if (ret)
++		goto exit;
++
++	if (priv->cfg->id == ID_AV2011)
++		ret = av201x_wrtable(priv, av201x_inittuner1a,
++			ARRAY_SIZE(av201x_inittuner1a));
++	else
++		ret = av201x_wrtable(priv, av201x_inittuner1b,
++			ARRAY_SIZE(av201x_inittuner1b));
++	if (ret)
++		goto exit;
++
++	ret = av201x_wrtable(priv, av201x_inittuner2,
++		ARRAY_SIZE(av201x_inittuner2));
++	if (ret)
++		goto exit;
++
++	ret = av201x_wr(priv, REG_TUNER_CTRL, 0x96);
++	if (!ret)
++		msleep(120);
++exit:
++
++	if (ret)
++		dev_dbg(&priv->i2c->dev, "%s() failed\n", __func__);
++	return ret;
++}
++
++static int av201x_sleep(struct dvb_frontend *fe)
++{
++	struct av201x_priv *priv = fe->tuner_priv;
++	int ret;
++	dev_dbg(&priv->i2c->dev, "%s()\n", __func__);
++
++	ret = av201x_regmask(priv, REG_TUNER_CTRL, AV201X_SLEEP, 0);
++	if (ret)
++		dev_dbg(&priv->i2c->dev, "%s() failed\n", __func__);
++	return ret;
++}
++
++static int av201x_set_params(struct dvb_frontend *fe)
++{
++	struct av201x_priv *priv = fe->tuner_priv;
++	struct dtv_frontend_properties *c = &fe->dtv_property_cache;
++	u32 n, bw, bf;
++	u8 buf[5];
++	int ret;
++
++	dev_dbg(&priv->i2c->dev, "%s() delivery_system=%d frequency=%d " \
++			"symbol_rate=%d\n", __func__,
++			c->delivery_system, c->frequency, c->symbol_rate);
++
++	/*
++	   ** PLL setup **
++	   RF = (pll_N * ref_freq) / pll_M
++	   pll_M = fixed 0x10000
++	   PLL output is divided by 2
++	   REG_FN = pll_M<24:0>
++	*/
++	buf[0] = REG_FN;
++	n = DIV_ROUND_CLOSEST(c->frequency, priv->cfg->xtal_freq);
++	buf[1] = (n > 0xff) ? 0xff : (u8) n;
++	n = DIV_ROUND_CLOSEST((c->frequency / 1000) << 17, priv->cfg->xtal_freq / 1000);
++	buf[2] = (u8) (n >> 9);
++	buf[3] = (u8) (n >> 1);
++	buf[4] = (u8) (((n << 7) & 0x80) | 0x50);
++	ret = av201x_wrm(priv, buf, 5);
++	if (ret)
++		goto exit;
++
++	msleep(20);
++
++	/* set bandwidth */
++	bw = (c->symbol_rate / 1000) * 135/200;
++	if (c->symbol_rate < 6500000)
++		bw += 6000;
++	bw += 2000;
++	bw = bw * 108 / 100;
++
++	/* check limits (4MHz < bw < 40MHz) */
++	if (bw > 40000)
++		bw = 40000;
++	else if (bw < 4000)
++		bw = 4000;
++
++	/* bandwidth step = 211kHz */
++	bf = DIV_ROUND_CLOSEST(bw * 127, 21100);
++	ret = av201x_wr(priv, REG_BWFILTER, (u8) bf);
++	if (ret)
++		goto exit;
++
++	/* enable fine tune agc */
++	ret = av201x_wr(priv, REG_FT_CTRL, AV201X_FT_EN | AV201X_FT_BLK);
++	if (ret)
++		goto exit;
++
++	ret = av201x_wr(priv, REG_TUNER_CTRL, 0x96);
++	if (!ret)
++		msleep(20);
++exit:
++	if (ret)
++		dev_dbg(&priv->i2c->dev, "%s() failed\n", __func__);
++	return ret;
++}
++
++static const int av201x_agc[] = { 0, 82, 100, 116, 140, 162, 173, 187, 210, 223, 254, 255 };
++static const int av201x_level_dbm_10[] = { 90, -50, -263, -361, -463, -563, -661, -761, -861, -891, -904, -910 };
++
++static int av201x_get_rf_strength(struct dvb_frontend *fe, u16 *st)
++{
++	struct dtv_frontend_properties *c = &fe->dtv_property_cache;
++	int if_agc, index, slope, level;
++	const int *x = av201x_agc;
++	const int *y = av201x_level_dbm_10;
++	int table_length = ARRAY_SIZE(av201x_agc);
++
++	if_agc = clamp_t(int, *st, x[0], x[table_length - 1]);
++	for (index = 1; index < table_length - 1; index++)
++		if (if_agc <= x[index])
++			break;
++
++	slope = ((y[index] - y[index - 1]) * 1000) /
++		(x[index] - x[index - 1]);
++	level = y[index - 1] +
++		((if_agc - x[index - 1]) * slope + 500) / 1000;
++	*st = 1000 + level / 10;
++
++	c->strength.len = 1;
++	c->strength.stat[0].scale = FE_SCALE_DECIBEL;
++	c->strength.stat[0].svalue = level * 100;
++
++	return 0;
++}
++
++
++static const struct dvb_tuner_ops av201x_tuner_ops = {
++	.info = {
++		.name           = "Airoha Technology AV201x",
++		.frequency_min_hz = 850 * MHz,
++		.frequency_max_hz = 2300 * MHz,
++	},
++
++	.release = av201x_release,
++
++	.init = av201x_init,
++	.sleep = av201x_sleep,
++	.set_params = av201x_set_params,
++	.get_rf_strength = av201x_get_rf_strength,
++};
++
++struct dvb_frontend *av201x_attach(struct dvb_frontend *fe,
++		struct av201x_config *cfg, struct i2c_adapter *i2c)
++{
++	struct av201x_priv *priv = NULL;
++
++	if (!fe || !cfg || !i2c || !cfg->xtal_freq)
++		return NULL;
++
++	priv = kzalloc(sizeof(*priv), GFP_KERNEL);
++	if (!priv) {
++		dev_dbg(&i2c->dev, "%s() attach failed\n", __func__);
++		return NULL;
++	}
++
++	priv->cfg = cfg;
++	priv->i2c = i2c;
++
++	dev_info(&priv->i2c->dev,
++		"%s: Airoha Technology AV201x successfully attached\n",
++		KBUILD_MODNAME);
++
++	memcpy(&fe->ops.tuner_ops, &av201x_tuner_ops,
++			sizeof(struct dvb_tuner_ops));
++
++	fe->tuner_priv = priv;
++	return fe;
++}
++EXPORT_SYMBOL_GPL(av201x_attach);
++
++MODULE_DESCRIPTION("Airoha Technology AV201x silicon tuner driver");
++MODULE_AUTHOR("Luis Alves <ljalvs@gmail.com>");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/media/tuners/av201x.h b/drivers/media/tuners/av201x.h
+new file mode 100644
+index 000000000..92f40094d
+--- /dev/null
++++ b/drivers/media/tuners/av201x.h
+@@ -0,0 +1,55 @@
++/*
++ * AV201x Airoha Technology silicon tuner driver
++ *
++ * Copyright (C) 2014 Luis Alves <ljalvs@gmail.com>
++ *
++ *    This program is free software; you can redistribute it and/or modify
++ *    it under the terms of the GNU General Public License as published by
++ *    the Free Software Foundation; either version 2 of the License, or
++ *    (at your option) any later version.
++ *
++ *    This program is distributed in the hope that it will be useful,
++ *    but WITHOUT ANY WARRANTY; without even the implied warranty of
++ *    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ *    GNU General Public License for more details.
++ *
++ *    You should have received a copy of the GNU General Public License along
++ *    with this program; if not, write to the Free Software Foundation, Inc.,
++ *    51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
++ */
++
++#ifndef AV201X_H
++#define AV201X_H
++
++#include <linux/kconfig.h>
++#include <media/dvb_frontend.h>
++
++typedef enum av201x_id {
++	ID_AV2011,
++	ID_AV2012,
++	ID_AV2018,
++} av201x_id_t;
++
++struct av201x_config {
++	/* tuner i2c address */
++	u8 i2c_address;
++	/* tuner type */
++	av201x_id_t id;
++
++	/* crystal freq in kHz */
++	u32 xtal_freq;
++};
++
++#if IS_REACHABLE(CONFIG_MEDIA_TUNER_AV201X)
++extern struct dvb_frontend *av201x_attach(struct dvb_frontend *fe,
++		struct av201x_config *cfg, struct i2c_adapter *i2c);
++#else
++static inline struct dvb_frontend *av201x_attach(struct dvb_frontend *fe,
++		struct av201x_config *cfg, struct i2c_adapter *i2c)
++{
++	printk(KERN_WARNING "%s: driver disabled by Kconfig\n", __func__);
++	return NULL;
++}
++#endif
++
++#endif /* AV201X_H */
+diff --git a/drivers/media/tuners/av201x_priv.h b/drivers/media/tuners/av201x_priv.h
+new file mode 100644
+index 000000000..c56ba203d
+--- /dev/null
++++ b/drivers/media/tuners/av201x_priv.h
+@@ -0,0 +1,110 @@
++/*
++ * AV201x Airoha Technology silicon tuner driver
++ *
++ * Copyright (C) 2014 Luis Alves <ljalvs@gmail.com>
++ *
++ *    This program is free software; you can redistribute it and/or modify
++ *    it under the terms of the GNU General Public License as published by
++ *    the Free Software Foundation; either version 2 of the License, or
++ *    (at your option) any later version.
++ *
++ *    This program is distributed in the hope that it will be useful,
++ *    but WITHOUT ANY WARRANTY; without even the implied warranty of
++ *    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ *    GNU General Public License for more details.
++ *
++ *    You should have received a copy of the GNU General Public License along
++ *    with this program; if not, write to the Free Software Foundation, Inc.,
++ *    51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
++ */
++
++#ifndef AV201X_PRIV_H
++#define AV201X_PRIV_H
++
++struct av201x_priv {
++	struct av201x_config *cfg;
++	struct i2c_adapter *i2c;
++};
++
++enum av201x_regs_addr {
++	REG_FN		= 0x00,
++	REG_BWFILTER	= 0x05,
++	REG_TUNER_STAT	= 0x0b,
++	REG_TUNER_CTRL	= 0x0c,
++	REG_FT_CTRL	= 0x25,
++};
++
++/* REG_TUNER_STAT */
++#define AV201X_PLLLOCK		(1<<0)
++
++/* REG_TUNER_CTRL */
++#define AV201X_SLEEP		(1<<5)
++#define AV201X_RFLP		(1<<6)
++
++/* REG_FT_CTRL */
++#define AV201X_FT_EN		(1<<1)
++#define AV201X_FT_BLK		(1<<2)
++
++struct av201x_regtable {
++	u8 addr;
++	u8 setmask;
++	u8 clrmask;
++	int sleep;
++};
++
++static struct av201x_regtable av201x_inittuner0[] = {
++	{0x00, 0x38, 0xff, 0},
++	{0x01, 0x00, 0xff, 0},
++	{0x02, 0x00, 0xff, 0},
++	{0x03, 0x50, 0xff, 0},
++	{0x04, 0x1f, 0xff, 0},
++	{0x05, 0xa3, 0xff, 0},
++	{0x06, 0xfd, 0xff, 0},
++	{0x07, 0x58, 0xff, 0},
++	{0x08, 0x36, 0xff, 0},
++	{0x09, 0xc2, 0xff, 0},
++	{0x0a, 0x88, 0xff, 0},
++	{0x0b, 0xb4, 0xff, 20},
++	{0x0d, 0x40, 0xff, 0},
++};
++
++static struct av201x_regtable av201x_inittuner1a[] = {
++	{0x0e, 0x94, 0xff, 0},
++	{0x0f, 0x9a, 0xff, 0},
++};
++
++static struct av201x_regtable av201x_inittuner1b[] = {
++	{0x0e, 0x5b, 0xff, 0},
++	{0x0f, 0x6a, 0xff, 0},
++};
++
++static struct av201x_regtable av201x_inittuner2[] = {
++	{0x10, 0x66, 0xff, 0},
++	{0x11, 0x40, 0xff, 0},
++	{0x12, 0x80, 0xff, 0},
++	{0x13, 0x2b, 0xff, 0},
++	{0x14, 0x6a, 0xff, 0},
++	{0x15, 0x50, 0xff, 0},
++	{0x16, 0x91, 0xff, 0},
++	{0x17, 0x27, 0xff, 0},
++	{0x18, 0x8f, 0xff, 0},
++	{0x19, 0xcc, 0xff, 0},
++	{0x1a, 0x21, 0xff, 0},
++	{0x1b, 0x10, 0xff, 0},
++	{0x1c, 0x80, 0xff, 0},
++	{0x1d, 0x02, 0xff, 0},
++	{0x1e, 0xf5, 0xff, 0},
++	{0x1f, 0x7f, 0xff, 0},
++	{0x20, 0x4a, 0xff, 0},
++	{0x21, 0x9b, 0xff, 0},
++	{0x22, 0xe0, 0xff, 0},
++	{0x23, 0xe0, 0xff, 0},
++	{0x24, 0x36, 0xff, 0},
++	{0x25, 0x00, 0xff, 0},
++	{0x26, 0xab, 0xff, 0},
++	{0x27, 0x97, 0xff, 0},
++	{0x28, 0xc5, 0xff, 0},
++	{0x29, 0xa8, 0xff, 20},
++};
++
++#endif /* AV201X_PRIV_H */
+diff --git a/drivers/media/tuners/si2157.c b/drivers/media/tuners/si2157.c
+index def06c262..b548a6be8 100644
+--- a/drivers/media/tuners/si2157.c
++++ b/drivers/media/tuners/si2157.c
+@@ -35,7 +35,7 @@ static int si2157_cmd_execute(struct i2c_client *client, struct si2157_cmd *cmd)
+ 
+ 	if (cmd->rlen) {
+ 		/* wait cmd execution terminate */
+-		#define TIMEOUT 80
++		#define TIMEOUT 500
+ 		timeout = jiffies + msecs_to_jiffies(TIMEOUT);
+ 		while (!time_after(jiffies, timeout)) {
+ 			ret = i2c_master_recv(client, cmd->args, cmd->rlen);
+diff --git a/drivers/media/usb/dvb-usb/Kconfig b/drivers/media/usb/dvb-usb/Kconfig
+index f10fe27e2..6d5cefd65 100644
+--- a/drivers/media/usb/dvb-usb/Kconfig
++++ b/drivers/media/usb/dvb-usb/Kconfig
+@@ -295,6 +295,16 @@ config DVB_USB_TECHNISAT_USB2
+ 	help
+ 	  Say Y here to support the Technisat USB2 DVB-S/S2 device
+ 
++config DVB_USB_TBS5520SE
++       tristate "Turbosight TBS5520SE DVB-T/T2/C/C2/S/S2/ISDB-T USB2.0 support"
++       depends on DVB_USB
++       select DVB_PLL if MEDIA_SUBDRV_AUTOSELECT
++       select MEDIA_TUNER_AV201X if MEDIA_SUBDRV_AUTOSELECT
++       select MEDIA_TUNER_SI2157 if MEDIA_SUBDRV_AUTOSELECT
++       select DVB_SI2183 if MEDIA_SUBDRV_AUTOSELECT
++       help
++         Say Y here to support the Turbosight TBS5520SE USB2 DVB-T/T2/C/C2/S/S2/ISDB-T device
++
+ config DVB_USB_TTUSB2
+ 	tristate "Pinnacle 400e DVB-S USB2.0 support"
+ 	depends on DVB_USB
+diff --git a/drivers/media/usb/dvb-usb/Makefile b/drivers/media/usb/dvb-usb/Makefile
+index c22514948..989b36b6a 100644
+--- a/drivers/media/usb/dvb-usb/Makefile
++++ b/drivers/media/usb/dvb-usb/Makefile
+@@ -80,6 +80,9 @@ obj-$(CONFIG_DVB_USB_AZ6027) += dvb-usb-az6027.o
+ dvb-usb-technisat-usb2-objs := technisat-usb2.o
+ obj-$(CONFIG_DVB_USB_TECHNISAT_USB2) += dvb-usb-technisat-usb2.o
+ 
++dvb-usb-tbs5520se-objs := tbs5520se.o
++obj-$(CONFIG_DVB_USB_TBS5520SE) += dvb-usb-tbs5520se.o
++
+ ccflags-y += -I$(srctree)/drivers/media/dvb-frontends/
+ # due to tuner-xc3028
+ ccflags-y += -I$(srctree)/drivers/media/tuners
+diff --git a/drivers/media/usb/dvb-usb/dvb-usb-dvb.c b/drivers/media/usb/dvb-usb/dvb-usb-dvb.c
+index 0a7f8ba90..0afa09464 100644
+--- a/drivers/media/usb/dvb-usb/dvb-usb-dvb.c
++++ b/drivers/media/usb/dvb-usb/dvb-usb-dvb.c
+@@ -317,6 +317,22 @@ int dvb_usb_adapter_frontend_init(struct dvb_usb_adapter *adap)
+ 				return 0;
+ 		}
+ 
++		if(adap->fe_adap[i].fe2!=NULL){
++			if (dvb_register_frontend(&adap->dvb_adap, adap->fe_adap[i].fe2)) {
++				err("Frontend %d registration failed.", i);
++				dvb_frontend_detach(adap->fe_adap[i].fe2);
++				adap->fe_adap[i].fe2 = NULL;
++				/* In error case, do not try register more FEs,
++				 * still leaving already registered FEs alive. */
++				if (i == 0)
++					return -ENODEV;
++				else
++					return 0;
++			}
++
++
++		}
++
+ 		/* only attach the tuner if the demod is there */
+ 		if (adap->props.fe[i].tuner_attach != NULL)
+ 			adap->props.fe[i].tuner_attach(adap);
+@@ -343,6 +359,10 @@ int dvb_usb_adapter_frontend_exit(struct dvb_usb_adapter *adap)
+ 			dvb_unregister_frontend(adap->fe_adap[i].fe);
+ 			dvb_frontend_detach(adap->fe_adap[i].fe);
+ 		}
++		if (adap->fe_adap[i].fe2 != NULL) {
++			dvb_unregister_frontend(adap->fe_adap[i].fe2);
++			dvb_frontend_detach(adap->fe_adap[i].fe2);
++		}
+ 	}
+ 	adap->num_frontends_initialized = 0;
+ 
+diff --git a/drivers/media/usb/dvb-usb/dvb-usb.h b/drivers/media/usb/dvb-usb/dvb-usb.h
+index 550006a8d..b3f177937 100644
+--- a/drivers/media/usb/dvb-usb/dvb-usb.h
++++ b/drivers/media/usb/dvb-usb/dvb-usb.h
+@@ -370,7 +370,8 @@ struct usb_data_stream {
+  */
+ struct dvb_usb_fe_adapter {
+ 	struct dvb_frontend *fe;
+-
++	struct dvb_frontend *fe2;
++	struct dvb_frontend _fe2;
+ 	int (*fe_init)  (struct dvb_frontend *);
+ 	int (*fe_sleep) (struct dvb_frontend *);
+ 
 diff --git a/drivers/media/usb/dvb-usb/tbs5520se.c b/drivers/media/usb/dvb-usb/tbs5520se.c
---- a/drivers/media/usb/dvb-usb/tbs5520se.c
+new file mode 100644
+index 000000000..245920976
+--- /dev/null
 +++ b/drivers/media/usb/dvb-usb/tbs5520se.c
-@@ -0,0 +1,538 @@
+@@ -0,0 +1,979 @@
 +/*
 + * TurboSight TBS 5520se  driver
 + *
@@ -2847,6 +2905,8 @@ diff --git a/drivers/media/usb/dvb-usb/tbs5520se.c b/drivers/media/usb/dvb-usb/t
 + */
 +
 +#include <linux/version.h>
++#include <linux/delay.h>
++#include <linux/mutex.h>
 +#include "tbs5520se.h"
 +#include "si2183.h"
 +#include "si2157.h"
@@ -2862,6 +2922,36 @@ diff --git a/drivers/media/usb/dvb-usb/tbs5520se.c b/drivers/media/usb/dvb-usb/t
 +	struct i2c_client *i2c_client_demod;
 +	struct i2c_client *i2c_client_tuner; 
 +	u32 last_key_pressed;
++
++	/*
++	 * adap->fe_adap[0].fe and .fe2 are two independent struct
++	 * dvb_frontend objects that both drive the *same* physical si2183
++	 * demod (fe2 is a memcpy() of fe; only the tuner_ops differ). Each
++	 * dvb_frontend has its own private fepriv lock, so calls into fe
++	 * and fe2 are not mutually exclusive at the frontend level, even
++	 * though the shared demod's internal state machine assumes it owns
++	 * the chip for the duration of a multi-step sequence such as
++	 * .init/.set_frontend. Our i2c_mutex only serializes a single
++	 * register transfer, not a whole logical sequence, so if something
++	 * (e.g. a scan tool opening both frontend device nodes at startup)
++	 * calls into fe and fe2 close together, their command sequences can
++	 * interleave and corrupt the demod's state. This lock, plus the
++	 * wrapper functions below, serializes whole operations instead.
++	 */
++	struct mutex fe_lock;
++	int (*fe_init)(struct dvb_frontend *fe);
++	int (*fe_sleep)(struct dvb_frontend *fe);
++	int (*fe_set_frontend)(struct dvb_frontend *fe);
++	int (*fe_read_status)(struct dvb_frontend *fe, enum fe_status *status);
++	int (*fe_tune)(struct dvb_frontend *fe, bool re_tune,
++			unsigned int mode_flags, unsigned int *delay,
++			enum fe_status *status);
++	int (*fe_set_tone)(struct dvb_frontend *fe,
++			enum fe_sec_tone_mode tone);
++	int (*fe_diseqc_send_burst)(struct dvb_frontend *fe,
++			enum fe_sec_mini_cmd burst);
++	int (*fe_diseqc_send_master_cmd)(struct dvb_frontend *fe,
++			struct dvb_diseqc_master_cmd *cmd);
 +};
 +
 +static struct av201x_config tbs5520se_av201x_cfg = {
@@ -2907,6 +2997,59 @@ diff --git a/drivers/media/usb/dvb-usb/tbs5520se.c b/drivers/media/usb/dvb-usb/t
 +
 +	kfree(u8buf);
 +	return ret;
++}
++
++/*
++ * Retrying wrapper for the bridge's I2C proxy commands (both writes and
++ * the read half of a read-after-write pair).
++ *
++ * The bridge chip's write command only selects/latches a register (or, for
++ * a plain write, hands data off) to the downstream I2C device; the actual
++ * I2C transaction on the physical bus happens asynchronously inside the
++ * bridge's own firmware/state machine. A fixed delay between operations
++ * cannot reliably cover this, since completion time varies with bus
++ * contention (traffic to the other tuner) and, notably, is more likely to
++ * be under contention right after firmware download/reset at startup,
++ * before things settle into steady state. Instead we retry the USB control
++ * transfer itself a bounded number of times with a short gap: if the
++ * bridge/demod isn't ready yet it returns an error or a short transfer,
++ * which we detect and retry quickly; once it's ready the next attempt
++ * succeeds, so this adapts to actual timing instead of guessing a
++ * constant. This applies equally to writes (e.g. "set agc mode", "restart
++ * dsp") and to reads.
++ */
++#define TBS5520SE_I2C_RETRIES   20
++#define TBS5520SE_I2C_GAP_US    250
++
++static int tbs5520se_op_rw_retry(struct usb_device *dev, u8 request,
++				u8 *data, u16 len, int flags)
++{
++	int ret = -EREMOTEIO;
++	int attempt;
++	int timeouts = 0;
++
++	for (attempt = 0; attempt < TBS5520SE_I2C_RETRIES; attempt++) {
++		ret = tbs5520se_op_rw(dev, request, 0, 0, data, len, flags);
++		if (ret == len)
++			return ret;
++
++		/* device gone / transfer cancelled: retrying cannot help */
++		if (ret == -ENODEV || ret == -ESHUTDOWN || ret == -ENOENT)
++			break;
++
++		/*
++		 * Each timed out control transfer already costs 2 s while the
++		 * i2c and frontend locks are held, so give up after a few.
++		 */
++		if (ret == -ETIMEDOUT && ++timeouts >= 3)
++			break;
++
++		usleep_range(TBS5520SE_I2C_GAP_US,
++				TBS5520SE_I2C_GAP_US * 2);
++	}
++
++	/* Ran out of retries: the bridge never produced a valid result. */
++	return (ret < 0) ? ret : -EREMOTEIO;
 +}
 +
 +/* I2C */
@@ -2957,12 +3100,12 @@ diff --git a/drivers/media/usb/dvb-usb/tbs5520se.c b/drivers/media/usb/dvb-usb/t
 +		buf6[0] = msg[1].len;
 +		buf6[1] = msg0->addr << 1;
 +		buf6[2] = msg0->buf[0];
-+		ret = tbs5520se_op_rw(d->udev, 0x90, 0, 0,
++		ret = tbs5520se_op_rw_retry(d->udev, 0x90,
 +					buf6, 3, TBS5520SE_WRITE_MSG);
 +		if (ret != 3)
 +			goto out;
 +
-+		ret = tbs5520se_op_rw(d->udev, 0x91, 0, 0,
++		ret = tbs5520se_op_rw_retry(d->udev, 0x91,
 +					inbuf, msg[1].len, TBS5520SE_READ_MSG);
 +		if (ret != msg[1].len)
 +			goto out;
@@ -2970,12 +3113,12 @@ diff --git a/drivers/media/usb/dvb-usb/tbs5520se.c b/drivers/media/usb/dvb-usb/t
 +	} else if (msg0->addr == TBS5520SE_VOLTAGE_CTRL) {
 +		buf6[0] = 3;
 +		buf6[1] = msg0->buf[0];
-+		ret = tbs5520se_op_rw(d->udev, 0x8a, 0, 0,
++		ret = tbs5520se_op_rw_retry(d->udev, 0x8a,
 +					buf6, 2, TBS5520SE_WRITE_MSG);
 +		if (ret != 2)
 +			goto out;
 +	} else if (msg0->addr == TBS5520SE_RC_QUERY) {
-+		ret = tbs5520se_op_rw(d->udev, 0xb8, 0, 0,
++		ret = tbs5520se_op_rw_retry(d->udev, 0xb8,
 +					buf6, 4, TBS5520SE_READ_MSG);
 +		if (ret != 4)
 +			goto out;
@@ -2985,18 +3128,18 @@ diff --git a/drivers/media/usb/dvb-usb/tbs5520se.c b/drivers/media/usb/dvb-usb/t
 +		buf6[0] = msg0->len + 1;
 +		buf6[1] = msg0->addr << 1;
 +		memcpy(&buf6[2], msg0->buf, msg0->len);
-+		ret = tbs5520se_op_rw(d->udev, 0x80, 0, 0,
++		ret = tbs5520se_op_rw_retry(d->udev, 0x80,
 +					buf6, msg0->len + 2, TBS5520SE_WRITE_MSG);
 +		if (ret != msg0->len + 2)
 +			goto out;
 +	} else {
 +		buf6[0] = msg0->len;
 +		buf6[1] = (msg0->addr << 1) | 0x01;
-+		ret = tbs5520se_op_rw(d->udev, 0x93, 0, 0,
++		ret = tbs5520se_op_rw_retry(d->udev, 0x93,
 +					buf6, 2, TBS5520SE_WRITE_MSG);
 +		if (ret != 2)
 +			goto out;
-+		ret = tbs5520se_op_rw(d->udev, 0x91, 0, 0,
++		ret = tbs5520se_op_rw_retry(d->udev, 0x91,
 +					inbuf, msg0->len, TBS5520SE_READ_MSG);
 +		if (ret != msg0->len)
 +			goto out;
@@ -3018,28 +3161,251 @@ diff --git a/drivers/media/usb/dvb-usb/tbs5520se.c b/drivers/media/usb/dvb-usb/t
 +	.functionality = tbs5520se_i2c_func,
 +};
 +
-+static int tbs5520se_set_voltage(struct dvb_frontend *fe, 
-+						enum fe_sec_voltage voltage)
-+{
-+	static u8 command_13v[1] = {0x00};
-+	static u8 command_18v[1] = {0x01};
-+	struct i2c_msg msg[] = {
-+		{.addr = TBS5520SE_VOLTAGE_CTRL, .flags = 0,
-+			.buf = command_13v, .len = 1},
-+	};
-+	
-+	struct dvb_usb_adapter *udev_adap =
-+		(struct dvb_usb_adapter *)(fe->dvb->priv);
-+	int ret;
-+	if (voltage == SEC_VOLTAGE_18)
-+		msg[0].buf = command_18v;
-+	else if (voltage != SEC_VOLTAGE_13)
-+		return -EINVAL;
++/*
++ * EXPERIMENTAL, disabled by default. No LNB power-off command is confirmed for
++ * the 5520SE. The TBS 5927 driver switches LNB power with bridge command 0x8a,
++ * selector 1 (0 = off, 1 = on). The 5520SE attach code also writes {1, 0}, so
++ * the polarity (or even the function) may differ here. -1 keeps the supply on
++ * at 13 V; 0 or 1 is the value written to selector 1 for SEC_VOLTAGE_OFF, and
++ * the opposite value is written before selecting 13 V or 18 V.
++ */
++static int lnb_off_value = -1;
++module_param(lnb_off_value, int, 0444);
++MODULE_PARM_DESC(lnb_off_value,
++	"EXPERIMENTAL LNB power off: -1=disabled (default), 0 or 1=selector 1 value meaning off");
 +
-+	ret = i2c_transfer(&udev_adap->dev->i2c_adap, msg, 1);
-+	if (ret == 1)
++static int tbs5520se_bridge_write(struct dvb_usb_device *d, u8 selector,
++				u8 value)
++{
++	u8 buf[2] = { selector, value };
++	int ret;
++
++	if (mutex_lock_interruptible(&d->i2c_mutex))
++		return -ERESTARTSYS;
++	ret = tbs5520se_op_rw_retry(d->udev, 0x8a, buf, 2,
++				TBS5520SE_WRITE_MSG);
++	mutex_unlock(&d->i2c_mutex);
++
++	if (ret == 2)
 +		return 0;
 +	return ret < 0 ? ret : -EREMOTEIO;
++}
++
++static int tbs5520se_set_voltage(struct dvb_frontend *fe,
++				enum fe_sec_voltage voltage)
++{
++	struct dvb_usb_adapter *udev_adap =
++		(struct dvb_usb_adapter *)(fe->dvb->priv);
++	struct dvb_usb_device *d = udev_adap->dev;
++	bool power_switch = lnb_off_value == 0 || lnb_off_value == 1;
++	u8 level = 0;	/* 0 = 13 V, 1 = 18 V */
++	struct i2c_msg msg = {
++		.addr = TBS5520SE_VOLTAGE_CTRL, .flags = 0,
++		.buf = &level, .len = 1,
++	};
++	int ret;
++
++	switch (voltage) {
++	case SEC_VOLTAGE_18:
++		level = 1;
++		break;
++	case SEC_VOLTAGE_13:
++		break;
++	case SEC_VOLTAGE_OFF:
++		if (power_switch)
++			return tbs5520se_bridge_write(d, 1, lnb_off_value);
++		break;	/* no confirmed off command: stay at 13 V */
++	default:
++		return -EINVAL;
++	}
++
++	if (power_switch && voltage != SEC_VOLTAGE_OFF) {
++		ret = tbs5520se_bridge_write(d, 1, !lnb_off_value);
++		if (ret)
++			return ret;
++	}
++
++	ret = i2c_transfer(&d->i2c_adap, &msg, 1);
++	if (ret != 1)
++		return ret < 0 ? ret : -EREMOTEIO;
++
++	return 0;
++}
++
++/*
++ * See the comment on struct tbs5520se_state::fe_lock. These wrap the
++ * shared si2183 demod's .init/.sleep/.set_frontend/.read_status ops so that
++ * a whole logical operation on fe or fe2 runs to completion before the
++ * other frontend's corresponding operation is allowed to start, instead of
++ * only serializing individual I2C register transfers.
++ */
++static struct tbs5520se_state *tbs5520se_state_from_fe(struct dvb_frontend *fe)
++{
++	struct dvb_usb_adapter *udev_adap =
++		(struct dvb_usb_adapter *)(fe->dvb->priv);
++	return udev_adap->dev->priv;
++}
++
++/*
++ * Per si2183.c: si2183_init() only runs the fragile cold power-up/
++ * firmware-download sequence when dev->active_fe is still 0, and any
++ * failure partway through leaves active_fe unset, ready to retry from
++ * scratch. That cold sequence is rare-but-real-world fallible (smp saw
++ * it roughly once every few dozen cold boots). A single attempt, or even
++ * a few quick fixed-interval attempts, can still occasionally land badly.
++ * Retry with a growing backoff instead, and share this between the
++ * attach-time priming call and every real .init() call, so neither path
++ * relies on a single try succeeding.
++ */
++static int tbs5520se_si2183_init_retry(struct dvb_frontend *fe,
++				int (*init_fn)(struct dvb_frontend *))
++{
++	static const int backoff_ms[] = {50, 100, 200, 400, 800};
++	int ret = -EIO;
++	int attempt;
++
++	if (!init_fn)
++		return 0;
++
++	for (attempt = 0; attempt <= 5; attempt++) {
++		ret = init_fn(fe);
++		if (!ret)
++			return 0;
++
++		if (attempt < 5) {
++			err("tbs5520se: si2183 init attempt %d failed (%d), retrying",
++				attempt + 1, ret);
++			msleep(backoff_ms[attempt]);
++		}
++	}
++
++	return ret;
++}
++
++static int tbs5520se_fe_init(struct dvb_frontend *fe)
++{
++	struct tbs5520se_state *st = tbs5520se_state_from_fe(fe);
++	int ret;
++
++	mutex_lock(&st->fe_lock);
++	ret = tbs5520se_si2183_init_retry(fe, st->fe_init);
++	mutex_unlock(&st->fe_lock);
++	return ret;
++}
++
++static int tbs5520se_fe_sleep(struct dvb_frontend *fe)
++{
++	struct tbs5520se_state *st = tbs5520se_state_from_fe(fe);
++	int ret = 0;
++
++	mutex_lock(&st->fe_lock);
++	if (st->fe_sleep)
++		ret = st->fe_sleep(fe);
++	mutex_unlock(&st->fe_lock);
++	return ret;
++}
++
++static int tbs5520se_fe_set_frontend(struct dvb_frontend *fe)
++{
++	struct tbs5520se_state *st = tbs5520se_state_from_fe(fe);
++	int ret = 0;
++
++	mutex_lock(&st->fe_lock);
++	if (st->fe_set_frontend)
++		ret = st->fe_set_frontend(fe);
++	mutex_unlock(&st->fe_lock);
++	return ret;
++}
++
++static int tbs5520se_fe_read_status(struct dvb_frontend *fe,
++					enum fe_status *status)
++{
++	struct tbs5520se_state *st = tbs5520se_state_from_fe(fe);
++	int ret = 0;
++
++	mutex_lock(&st->fe_lock);
++	if (st->fe_read_status)
++		ret = st->fe_read_status(fe, status);
++	mutex_unlock(&st->fe_lock);
++	return ret;
++}
++
++/*
++ * si2183_get_algo() reports DVBFE_ALGO_HW, so dvb-core's own per-frontend
++ * kernel thread talks to this driver exclusively through .tune() — on a
++ * timer, continuously, for as long as the frontend's device node is open,
++ * independent of whether userspace is actively tuning. si2183_tune() calls
++ * si2183_set_frontend()/si2183_read_status() as plain internal function
++ * calls, bypassing fe->ops entirely, so wrapping .set_frontend/.read_status
++ * alone does NOT protect this path: if both fe and fe2 are open at once
++ * (e.g. one idle-monitored while the other is actively used), their
++ * independent polling threads call .tune() unsynchronized, every ~200ms,
++ * for as long as both stay open — the same class of interleaving risk we
++ * fixed for .init(), but ongoing rather than one-time. This wrapper must
++ * be installed on .tune itself to close that gap.
++ */
++static int tbs5520se_fe_tune(struct dvb_frontend *fe, bool re_tune,
++				unsigned int mode_flags, unsigned int *delay,
++				enum fe_status *status)
++{
++	struct tbs5520se_state *st = tbs5520se_state_from_fe(fe);
++	int ret = 0;
++
++	mutex_lock(&st->fe_lock);
++	if (st->fe_tune)
++		ret = st->fe_tune(fe, re_tune, mode_flags, delay, status);
++	mutex_unlock(&st->fe_lock);
++	return ret;
++}
++
++/*
++ * si2183_diseqc_send_msg() (wired to .diseqc_send_master_cmd) loops,
++ * issuing one si2183_cmd_execute() call per up-to-6-byte chunk with
++ * msleep(50) between chunks — a multi-hundred-millisecond window,
++ * individually protected only at the single-command level. Without
++ * fe_lock, an unrelated .tune() poll on either frontend could interleave
++ * a command into the middle of a DiSEqC message, which is exactly the
++ * kind of sequence-sensitive command LNBs/switches don't tolerate well.
++ * .set_tone/.diseqc_send_burst are lower-risk (single command each) but
++ * wrapped for the same reason and for consistency.
++ */
++static int tbs5520se_fe_set_tone(struct dvb_frontend *fe,
++				enum fe_sec_tone_mode tone)
++{
++	struct tbs5520se_state *st = tbs5520se_state_from_fe(fe);
++	int ret = 0;
++
++	mutex_lock(&st->fe_lock);
++	if (st->fe_set_tone)
++		ret = st->fe_set_tone(fe, tone);
++	mutex_unlock(&st->fe_lock);
++	return ret;
++}
++
++static int tbs5520se_fe_diseqc_send_burst(struct dvb_frontend *fe,
++				enum fe_sec_mini_cmd burst)
++{
++	struct tbs5520se_state *st = tbs5520se_state_from_fe(fe);
++	int ret = 0;
++
++	mutex_lock(&st->fe_lock);
++	if (st->fe_diseqc_send_burst)
++		ret = st->fe_diseqc_send_burst(fe, burst);
++	mutex_unlock(&st->fe_lock);
++	return ret;
++}
++
++static int tbs5520se_fe_diseqc_send_master_cmd(struct dvb_frontend *fe,
++				struct dvb_diseqc_master_cmd *cmd)
++{
++	struct tbs5520se_state *st = tbs5520se_state_from_fe(fe);
++	int ret = 0;
++
++	mutex_lock(&st->fe_lock);
++	if (st->fe_diseqc_send_master_cmd)
++		ret = st->fe_diseqc_send_master_cmd(fe, cmd);
++	mutex_unlock(&st->fe_lock);
++	return ret;
 +}
 +
 +static int tbs5520se_read_mac_address(struct dvb_usb_device *d, u8 mac[6])
@@ -3084,6 +3450,7 @@ diff --git a/drivers/media/usb/dvb-usb/tbs5520se.c b/drivers/media/usb/dvb-usb/t
 +	struct si2183_config si2183_config;
 +	struct si2157_config si2157_config;
 +	u8 buf[20];
++	int ret;
 +
 +
 +	/* attach frontend */
@@ -3105,7 +3472,11 @@ diff --git a/drivers/media/usb/dvb-usb/tbs5520se.c b/drivers/media/usb/dvb-usb/t
 +		return PTR_ERR(client_demod);
 +	if (!i2c_client_has_driver(client_demod)) {
 +		i2c_unregister_device(client_demod);
-+		return -ENODEV;
++		goto err_no_fe;
++	}
++	if (!try_module_get(client_demod->dev.driver->owner)) {
++		i2c_unregister_device(client_demod);
++		goto err_no_fe;
 +	}
 +
 +	st->i2c_client_demod = client_demod;
@@ -3135,16 +3506,14 @@ diff --git a/drivers/media/usb/dvb-usb/tbs5520se.c b/drivers/media/usb/dvb-usb/t
 +	request_module(info.type);
 +	client_tuner = i2c_new_client_device(adapter, &info);
 +	if (IS_ERR(client_tuner)) {
-+		i2c_unregister_device(client_demod);
-+		st->i2c_client_demod = NULL;
-+		return PTR_ERR(client_tuner);
++		ret = PTR_ERR(client_tuner);
++		goto err_demod;
 +	}
-+	if (!i2c_client_has_driver(client_tuner)) {
++	if (!i2c_client_has_driver(client_tuner) ||
++	    !try_module_get(client_tuner->dev.driver->owner)) {
 +		i2c_unregister_device(client_tuner);
-+		i2c_unregister_device(client_demod);
-+		st->i2c_client_tuner = NULL;
-+		st->i2c_client_demod = NULL;
-+		return -ENODEV;
++		ret = -ENODEV;
++		goto err_demod;
 +	}
 +
 +	st->i2c_client_tuner = client_tuner;
@@ -3157,11 +3526,11 @@ diff --git a/drivers/media/usb/dvb-usb/tbs5520se.c b/drivers/media/usb/dvb-usb/t
 +
 +	if (dvb_attach(av201x_attach, adap->fe_adap[0].fe2, &tbs5520se_av201x_cfg,
 +			adapter) == NULL) {
++		module_put(client_tuner->dev.driver->owner);
 +		i2c_unregister_device(client_tuner);
-+		i2c_unregister_device(client_demod);
 +		st->i2c_client_tuner = NULL;
-+		st->i2c_client_demod = NULL;
-+		return -ENODEV;
++		ret = -ENODEV;
++		goto err_demod;
 +	}
 +	else {
 +		buf[0] = 1;
@@ -3187,7 +3556,116 @@ diff --git a/drivers/media/usb/dvb-usb/tbs5520se.c b/drivers/media/usb/dvb-usb/t
 +	strscpy(adap->fe_adap[0].fe2->ops.info.name,d->props.devices[0].name,52);
 +	strcat(adap->fe_adap[0].fe2->ops.info.name," DVB-S/S2/S2X");
 +
++	/*
++	 * fe and fe2 are two independent struct dvb_frontend objects that
++	 * both drive the same physical si2183 demod (fe2 was memcpy()'d
++	 * from fe above, before the tuner attaches only added tuner_ops).
++	 * Their demod ops (.init/.sleep/.set_frontend/.read_status/.tune)
++	 * are therefore still identical function pointers at this point.
++	 * Save them once and replace both frontends' ops with wrappers that
++	 * take a shared mutex, so a whole logical operation on one frontend
++	 * cannot be interleaved with the other's and corrupt the demod's
++	 * internal state machine (see struct tbs5520se_state::fe_lock).
++	 * Wrapping .tune is essential, not optional: si2183_get_algo()
++	 * reports DVBFE_ALGO_HW, so dvb-core's own per-frontend kernel
++	 * thread talks to this driver exclusively through .tune() on a
++	 * timer, for as long as the device node stays open — see the
++	 * comment on tbs5520se_fe_tune() for why wrapping .set_frontend/
++	 * .read_status alone does not cover that path.
++	 */
++	mutex_init(&st->fe_lock);
++	st->fe_init = adap->fe_adap[0].fe->ops.init;
++	st->fe_sleep = adap->fe_adap[0].fe->ops.sleep;
++	st->fe_set_frontend = adap->fe_adap[0].fe->ops.set_frontend;
++	st->fe_read_status = adap->fe_adap[0].fe->ops.read_status;
++	st->fe_tune = adap->fe_adap[0].fe->ops.tune;
++	st->fe_set_tone = adap->fe_adap[0].fe->ops.set_tone;
++	st->fe_diseqc_send_burst = adap->fe_adap[0].fe->ops.diseqc_send_burst;
++	st->fe_diseqc_send_master_cmd =
++		adap->fe_adap[0].fe->ops.diseqc_send_master_cmd;
++
++	adap->fe_adap[0].fe->ops.init = tbs5520se_fe_init;
++	adap->fe_adap[0].fe->ops.sleep = tbs5520se_fe_sleep;
++	adap->fe_adap[0].fe->ops.set_frontend = tbs5520se_fe_set_frontend;
++	adap->fe_adap[0].fe->ops.read_status = tbs5520se_fe_read_status;
++	adap->fe_adap[0].fe->ops.tune = tbs5520se_fe_tune;
++	adap->fe_adap[0].fe->ops.set_tone = tbs5520se_fe_set_tone;
++	adap->fe_adap[0].fe->ops.diseqc_send_burst =
++		tbs5520se_fe_diseqc_send_burst;
++	adap->fe_adap[0].fe->ops.diseqc_send_master_cmd =
++		tbs5520se_fe_diseqc_send_master_cmd;
++
++	adap->fe_adap[0].fe2->ops.init = tbs5520se_fe_init;
++	adap->fe_adap[0].fe2->ops.sleep = tbs5520se_fe_sleep;
++	adap->fe_adap[0].fe2->ops.set_frontend = tbs5520se_fe_set_frontend;
++	adap->fe_adap[0].fe2->ops.read_status = tbs5520se_fe_read_status;
++	adap->fe_adap[0].fe2->ops.tune = tbs5520se_fe_tune;
++	adap->fe_adap[0].fe2->ops.set_tone = tbs5520se_fe_set_tone;
++	adap->fe_adap[0].fe2->ops.diseqc_send_burst =
++		tbs5520se_fe_diseqc_send_burst;
++	adap->fe_adap[0].fe2->ops.diseqc_send_master_cmd =
++		tbs5520se_fe_diseqc_send_master_cmd;
++
++	/*
++	 * Root cause as analysed by smp (si2183.c): si2183_init() tracks a bitmask
++	 * dev->active_fe. If it is already non-zero, init() just ORs in the
++	 * caller's bit and returns immediately. Only when active_fe is still
++	 * 0 (nobody has ever brought the chip up) does it run the real cold
++	 * bring-up: power-up, chip-ID query, firmware download, and TS
++	 * property setup — and only on success does it set active_fe. Any
++	 * failure partway through leaves active_fe unset, so the next
++	 * caller (whichever frontend that is) retries the same expensive
++	 * cold path from scratch.
++	 *
++	 * This sequence is not delivery-system-specific — it is identical
++	 * regardless of whether fe or fe2 calls it — but it is the one
++	 * genuinely fragile step (right after firmware download), and
++	 * dvb-core only calls .init() lazily on first open. Whichever
++	 * frontend a userspace tool happens to open first draws that short
++	 * straw; on smp's board that was Terrestrial, and its first cold
++	 * attempt was intermittently failing. Once any frontend completes
++	 * this once, active_fe is set and every later call — for either
++	 * frontend, until reboot — takes the trivial fast path.
++	 *
++	 * We force it here, once, right after firmware download's own
++	 * settle delay and before anything else can contend for the bus,
++	 * which is the most favorable timing this cold sequence will ever
++	 * get. The shared tbs5520se_si2183_init_retry() helper (used here
++	 * and by every real .init() call) retries with backoff, so neither
++	 * this priming call nor a later real init depends on a single
++	 * attempt succeeding.
++	 *
++	 * NOTE: fe->dvb is not yet populated here — dvb_register_frontend()
++	 * runs later, after frontend_attach() returns — so we must call the
++	 * retry helper directly against the original saved si2183 function
++	 * rather than through our tbs5520se_fe_init() wrapper, which
++	 * dereferences fe->dvb->priv and would crash if called at this
++	 * point. Nothing else can be concurrently accessing the frontend
++	 * yet (no device node exists), so skipping fe_lock here is safe.
++	 */
++	if (st->fe_init) {
++		int fe2_init_ret = tbs5520se_si2183_init_retry(
++					adap->fe_adap[0].fe2, st->fe_init);
++
++		if (fe2_init_ret)
++			err("tbs5520se: initial satellite priming init failed (%d)",
++				fe2_init_ret);
++	}
++
 +	return 0;
++
++err_demod:
++	module_put(client_demod->dev.driver->owner);
++	i2c_unregister_device(client_demod);
++	st->i2c_client_demod = NULL;
++	goto err_clear_fe;
++err_no_fe:
++	ret = -ENODEV;
++err_clear_fe:
++	/* do not leave pointers to a removed demod for dvb-usb */
++	adap->fe_adap[0].fe = NULL;
++	adap->fe_adap[0].fe2 = NULL;
++	return ret;
 +}
 +
 +static struct usb_device_id tbs5520se_table[] = {
@@ -3296,7 +3774,7 @@ diff --git a/drivers/media/usb/dvb-usb/tbs5520se.c b/drivers/media/usb/dvb-usb/t
 +				.endpoint = 0x82,
 +				.u = {
 +					.bulk = {
-+						.buffersize = 16384, // 8192,  // RAJ 241130 was --> 4096
++						.buffersize = 16384,
 +					}
 +				}
 +			},
@@ -3311,7 +3789,7 @@ diff --git a/drivers/media/usb/dvb-usb/tbs5520se.c b/drivers/media/usb/dvb-usb/t
 +					.endpoint = 0x82,
 +					.u = {
 +						.bulk = {
-+							.buffersize = 16384, // 8192,  // RAJ 241130 was --> 4096
++							.buffersize = 16384,
 +						}
 +					}
 +				},
@@ -3342,7 +3820,28 @@ diff --git a/drivers/media/usb/dvb-usb/tbs5520se.c b/drivers/media/usb/dvb-usb/t
 +
 +static void tbs5520se_disconnect(struct usb_interface *intf)
 +{
++	struct dvb_usb_device *d = usb_get_intfdata(intf);
++	struct module *demod_owner = NULL, *tuner_owner = NULL;
++
++	/*
++	 * Remember which modules frontend_attach() pinned. The i2c clients
++	 * themselves are removed by the i2c core when dvb_usb_device_exit()
++	 * deletes the adapter, so the references may only be dropped after
++	 * that has finished.
++	 */
++	if (d && d->priv) {
++		struct tbs5520se_state *st = d->priv;
++
++		if (st->i2c_client_demod && st->i2c_client_demod->dev.driver)
++			demod_owner = st->i2c_client_demod->dev.driver->owner;
++		if (st->i2c_client_tuner && st->i2c_client_tuner->dev.driver)
++			tuner_owner = st->i2c_client_tuner->dev.driver->owner;
++	}
++
 +	dvb_usb_device_exit(intf);
++
++	module_put(tuner_owner);
++	module_put(demod_owner);
 +}
 +
 +static struct usb_driver tbs5520se_driver = {
@@ -3374,7 +3873,9 @@ diff --git a/drivers/media/usb/dvb-usb/tbs5520se.c b/drivers/media/usb/dvb-usb/t
 +MODULE_VERSION("1.0");
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/media/usb/dvb-usb/tbs5520se.h b/drivers/media/usb/dvb-usb/tbs5520se.h
---- a/drivers/media/usb/dvb-usb/tbs5520se.h
+new file mode 100644
+index 000000000..f524a2f7e
+--- /dev/null
 +++ b/drivers/media/usb/dvb-usb/tbs5520se.h
 @@ -0,0 +1,8 @@
 +#ifndef _TBS5520SE_H_
@@ -3385,3 +3886,111 @@ diff --git a/drivers/media/usb/dvb-usb/tbs5520se.h b/drivers/media/usb/dvb-usb/t
 +
 +#define deb_xfer(args...) dprintk(dvb_usb_tbs5520se_debug, 0x02, args)
 +#endif
+diff --git a/include/media/dvb_frontend.h b/include/media/dvb_frontend.h
+index e7c44870f..9a81a3405 100644
+--- a/include/media/dvb_frontend.h
++++ b/include/media/dvb_frontend.h
+@@ -433,8 +433,10 @@ struct dvb_frontend_internal_info {
+  * @ts_bus_ctrl:	callback function used to take control of the TS bus.
+  * @set_lna:		callback function to power on/off/auto the LNA.
+  * @search:		callback function used on some custom algo search algos.
+- * @tuner_ops:		pointer to &struct dvb_tuner_ops
+- * @analog_ops:		pointer to &struct analog_demod_ops
++ * @tuner_ops:		pointer to struct dvb_tuner_ops
++ * @analog_ops:		pointer to struct analog_demod_ops
++ * @set_property:	callback function to allow the frontend to validade
++ *			incoming properties. Should not be used on new drivers.
+  */
+ struct dvb_frontend_ops {
+ 	struct dvb_frontend_internal_info info;
+@@ -497,6 +499,20 @@ struct dvb_frontend_ops {
+ 
+ 	struct dvb_tuner_ops tuner_ops;
+ 	struct analog_demod_ops analog_ops;
++
++	int (*set_property)(struct dvb_frontend* fe, u32 cmd, u32 data);
++
++	int (*spi_read)(struct dvb_frontend *fe, struct ecp3_info *ecp3inf);
++	int (*spi_write)(struct dvb_frontend *fe, struct ecp3_info *ecp3inf);
++
++	int (*mcu_read)(struct dvb_frontend *fe, struct mcu24cxx_info *mcu24cxxinf);
++	int (*mcu_write)(struct dvb_frontend *fe, struct mcu24cxx_info *mcu24cxxinf);
++
++	int (*reg_i2cread)(struct dvb_frontend *fe, struct usbi2c_access *pi2cinf);
++	int (*reg_i2cwrite)(struct dvb_frontend *fe, struct usbi2c_access *pi2cinf);
++
++	int (*eeprom_read)(struct dvb_frontend *fe, struct eeprom_info *peepinf);
++	int (*eeprom_write)(struct dvb_frontend *fe, struct eeprom_info *peepinf);
+ };
+ 
+ #ifdef __DVB_CORE__
+diff --git a/include/uapi/linux/dvb/frontend.h b/include/uapi/linux/dvb/frontend.h
+index 8d38c6bef..1dbd897e3 100644
+--- a/include/uapi/linux/dvb/frontend.h
++++ b/include/uapi/linux/dvb/frontend.h
+@@ -54,6 +54,7 @@
+  *					automatically
+  * @FE_CAN_MUTE_TS:			Can stop spurious TS data output
+  */
++
+ enum fe_caps {
+ 	FE_IS_STUPID			= 0,
+ 	FE_CAN_INVERSION_AUTO		= 0x1,
+@@ -388,6 +389,12 @@ enum fe_modulation {
+ 	APSK_32_L,
+ 	APSK_64,
+ 	APSK_64_L,
++	APSK_128,
++	APSK_256,
++	APSK_128_L,
++	APSK_256_L,
++	APSK_1024,
++	QAM_512,
+ };
+ 
+ /**
+@@ -1057,4 +1064,43 @@ struct dvb_frontend_event {
+ 
+ #endif
+ 
+-#endif /*_DVBFRONTEND_H_*/
++struct ecp3_info
++{
++	__u8 reg;
++	__u32 data;
++};
++
++struct mcu24cxx_info
++{
++	__u32 bassaddr;
++	__u8 reg;
++	__u32 data;
++};
++
++struct usbi2c_access
++{
++	__u8 chip_addr;
++	__u8 reg;
++	__u8 num;
++	__u8 buf[8];
++};
++
++struct eeprom_info
++{
++	__u8 reg;
++	__u8 data;
++};
++
++#define FE_ECP3FW_READ    _IOR('o', 90, struct ecp3_info)
++#define FE_ECP3FW_WRITE   _IOW('o', 91, struct ecp3_info)
++
++#define FE_24CXX_READ    _IOR('o', 92, struct mcu24cxx_info)
++#define FE_24CXX_WRITE   _IOW('o', 93, struct mcu24cxx_info)
++
++#define FE_REGI2C_READ    _IOR('o', 94, struct usbi2c_access)
++#define FE_REGI2C_WRITE   _IOW('o', 95, struct usbi2c_access)
++
++#define FE_EEPROM_READ    _IOR('o', 96, struct eeprom_info)
++#define FE_EEPROM_WRITE   _IOW('o', 97, struct eeprom_info)
++
++#endif /* _DVBFRONTEND_H_ */
