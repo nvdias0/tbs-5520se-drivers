@@ -140,7 +140,7 @@ To inspect the package without installing it:
 dpkg-deb -c /path/to/package.deb
 ```
 
-To install it, for example for **6.18.60**, from the directory containing the package:
+To install it, for example for **6.18.60**, from the directory containing the package (`built-modules`):
 
 ```bash
 sudo dpkg -i tbs5520se-dvb-modules_1.0+6.18.60+rpt-rpi-v8_arm64.deb
