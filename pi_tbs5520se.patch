@@ -5,8 +5,7 @@
 #
 # Summary of changes from pi_tbs5520se-old.patch to this version.
 # Status: tbs5520se.c and si2183.c compile for arm64 (rpi-6.18.y, 6.18.65).
-# This merged version has NOT yet been tested on hardware.
-#
+# 
 # USB bridge and receiver (tbs5520se.c)
 # - Stricter validation of USB and I2C requests; short transfers and errors
 #   are reported instead of being ignored.

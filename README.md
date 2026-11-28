@@ -14,7 +14,6 @@ If you don't want to compile youself, go directly into **"INSTALLATION"** sectio
 The deb package is available to download.  
 The instructions for downlading the firmware are shown in **"FIRMWARE"** section.
 
-
 ## Contents
 
 - [How it works](#how-it-works)
