@@ -196,4 +196,8 @@ dpkg-deb --root-owner-group --build "$PACKAGE_DIR" "$PACKAGE_DIR/package.deb"
 mv -f -- "$PACKAGE_DIR/package.deb" "$PACKAGE_FILE"
 printf 'Created package: %s\nModules: %s\nKernel release: %s\nFirmware: not included\n' \
 	"$PACKAGE_FILE" "${#MODULES[@]}" "$KERNEL_RELEASE"
+echo
+echo "Install with"
+echo "sudo dpkg -i $PACKAGE_FILE"
+echo
 echo "WARNING: matching release and vermagic do not establish ABI compatibility." >&2
