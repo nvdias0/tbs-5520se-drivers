@@ -65,13 +65,15 @@ notify_result() {
 		message="Compilation FAILED (rc=$status) after $duration"
 		echo "[] FAILED --> $(date) --> $duration --> (exit code $status)" >&2
 	fi
-	curl -s --max-time 3 -H "Title: $(hostname)" -d "$message" "http://localhost:5555" >/dev/null 2>&1 || true
+	# optional private notification
+	# curl -s --max-time 3 -H "Title: $(hostname)" -d "$message" "http://localhost:5555" >/dev/null 2>&1 || true
 	return "$status"
 }
 trap notify_result EXIT
 
 echo "[] START --> $(date) "
-curl -s --max-time 3 -H "Title: $(hostname)" -d "Compilation started" "http://localhost:5555" >/dev/null 2>&1 || true
+# optional private notification
+# curl -s --max-time 3 -H "Title: $(hostname)" -d "Compilation started" "http://localhost:5555" >/dev/null 2>&1 || true
 
 
 	MODULE_DIRS=(
