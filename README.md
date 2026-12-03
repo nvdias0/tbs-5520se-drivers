@@ -33,7 +33,7 @@ The scripts use a partial git clone of the Raspberry Pi Linux kernel. The source
 
 | Script | Purpose |
 |---|---|
-| `build-tbs5520se.sh` | Easy All-in-on build- call all the other scripts |
+| `build-tbs5520se.sh` | Easy All-in-on build that calls all the other scripts |
 | `d0.update-sources.sh` | Downloads or updates the kernel sources |
 | `d1.prepare-rpi.sh` | Validates the headers, copies the required sources and applies the patch |
 | `d2.make.sh` | Builds the DVB modules out of tree |
@@ -41,7 +41,7 @@ The scripts use a partial git clone of the Raspberry Pi Linux kernel. The source
 
 ## Building
 
-Run the scripts in the order shown. `d0` can be run from the repository directory or from inside the kernel tree. The other scripts must be run inside the kernel tree.
+Run the script `build-tbs5520se.sh` (easy all-in-one build) or call the other scripts step-by-step in the order shown. `d0` can be run from the repository directory or from inside the kernel tree. The other scripts must be run inside the kernel tree.
 
 **Prerequisites**
 
