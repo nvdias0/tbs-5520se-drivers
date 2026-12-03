@@ -33,7 +33,7 @@ The scripts use a partial git clone of the Raspberry Pi Linux kernel. The source
 
 | Script | Purpose |
 |---|---|
-| `build-tbs5520se.sh` | Easy All-in-on build that calls all the other scripts |
+| `build-tbs5520se.sh` | Easy All-in-one build that calls all the other scripts |
 | `d0.update-sources.sh` | Downloads or updates the kernel sources |
 | `d1.prepare-rpi.sh` | Validates the headers, copies the required sources and applies the patch |
 | `d2.make.sh` | Builds the DVB modules out of tree |
@@ -41,7 +41,7 @@ The scripts use a partial git clone of the Raspberry Pi Linux kernel. The source
 
 ## Building
 
-Run the script `build-tbs5520se.sh` (easy all-in-one build) or call the other scripts step-by-step in the order shown. `d0` can be run from the repository directory or from inside the kernel tree. The other scripts must be run inside the kernel tree.
+Run the script `build-tbs5520se.sh` or call the other scripts step-by-step in the order shown. `d0` can be run from the repository directory or from inside the kernel tree. The other scripts must be run inside the kernel tree.
 
 **Prerequisites**
 
@@ -53,7 +53,7 @@ sudo apt install build-essential ccache git patch binutils kmod
 
 `build-essential` includes `make`. `ccache` is optional; install it if you want to use it for subsequent builds.
 
-### All-in-one build (easy)
+### Easy - All-in-one build
 
 For the default build of the currently running kernel, run this from the repository directory:
 
@@ -63,7 +63,7 @@ For the default build of the currently running kernel, run this from the reposit
 
 This script takes no arguments. It runs `d0` through `d3` in order, stops if any step fails, and prints the generated package's installation command when successful. The branch and kernel release are selected automatically from the running kernel; use the individual scripts below when you need to specify options.
 
-### Step-by-step build (advanced) 
+### Advanced - Step-by-step build
 
 Alternative step by step advanced build with options
 
