@@ -21,18 +21,24 @@ SINCE=${SINCE:-2026-10-30}
 MIN_SINCE=${MIN_SINCE:-2026-08-01}
 
 usage() {
-	echo "Usage: $0 [--branch BRANCH] [kernel-release]" >&2
+	echo "Usage: $0 [--branch BRANCH] [--source-dir-file FILE] [kernel-release]" >&2
 	exit 2
 }
 
 RUNNING_RELEASE=$(uname -r)
 KERNEL_RELEASE=
 BRANCH=
+SOURCE_DIR_FILE=
 while [[ $# -gt 0 ]]; do
 	case $1 in
 		--branch)
 			[[ $# -ge 2 && -n "$2" && -z "$BRANCH" ]] || usage
 			BRANCH=$2
+			shift 2
+			;;
+		--source-dir-file)
+			[[ $# -ge 2 && -n "$2" && -z "$SOURCE_DIR_FILE" ]] || usage
+			SOURCE_DIR_FILE=$2
 			shift 2
 			;;
 		-*) usage ;;
@@ -43,6 +49,9 @@ while [[ $# -gt 0 ]]; do
 			;;
 	esac
 done
+if [[ -n "$SOURCE_DIR_FILE" ]]; then
+	SOURCE_DIR_FILE=$(realpath -m -- "$SOURCE_DIR_FILE")
+fi
 KERNEL_RELEASE=${KERNEL_RELEASE:-$RUNNING_RELEASE}
 if [[ ! "$KERNEL_RELEASE" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
 	echo "Error: cannot read a Linux version from '$KERNEL_RELEASE'." >&2
@@ -183,4 +192,7 @@ printf 'Selected Raspberry Pi branch commit: %s\n' "$TARGET_COMMIT"
 git checkout --detach "$TARGET_COMMIT"
 printf 'Source commit: %s\nKernel release requested: %s\nChecked out: %s\n' \
 	"$TARGET_COMMIT" "$KERNEL_RELEASE" "$TARGET_VERSION"
+if [[ -n "$SOURCE_DIR_FILE" ]]; then
+	printf '%s\n' "$ROOT" > "$SOURCE_DIR_FILE"
+fi
 echo "Next: apply ../pi_tbs5520se.patch and build (d1/d2 for the external module build)."

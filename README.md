@@ -33,18 +33,41 @@ The scripts use a partial git clone of the Raspberry Pi Linux kernel. The source
 
 | Script | Purpose |
 |---|---|
+| `build-tbs5520se.sh` | Easy All-in-on build- call all the other scripts |
 | `d0.update-sources.sh` | Downloads or updates the kernel sources |
 | `d1.prepare-rpi.sh` | Validates the headers, copies the required sources and applies the patch |
 | `d2.make.sh` | Builds the DVB modules out of tree |
 | `d3.package.sh` | Validates the build and creates the `.deb` package |
 
-You need the headers of the target kernel, available in `/lib/modules/$(uname -r)/build`.
-
 ## Building
 
 Run the scripts in the order shown. `d0` can be run from the repository directory or from inside the kernel tree. The other scripts must be run inside the kernel tree.
 
-### 1. Get the sources
+**Prerequisites**
+
+You need the headers of the target kernel, available in `/lib/modules/$(uname -r)/build`, and the build tools used by the scripts:
+
+```bash
+sudo apt install build-essential ccache git patch binutils kmod
+```
+
+`build-essential` includes `make`. `ccache` is optional; install it if you want to use it for subsequent builds.
+
+### All-in-one build (easy)
+
+For the default build of the currently running kernel, run this from the repository directory:
+
+```bash
+./build-tbs5520se.sh
+```
+
+This script takes no arguments. It runs `d0` through `d3` in order, stops if any step fails, and prints the generated package's installation command when successful. The branch and kernel release are selected automatically from the running kernel; use the individual scripts below when you need to specify options.
+
+### Step-by-step build (advanced) 
+
+Alternative step by step advanced build with options
+
+#### 0. Get the sources
 
 From the repository directory:
 
@@ -82,7 +105,7 @@ The script does not change the directory of your shell. **Enter the kernel direc
 cd linux-6-18
 ```
 
-### 2. Prepare the build
+#### 1. Prepare the build
 
 ```bash
 ../d1.prepare-rpi.sh
@@ -96,7 +119,7 @@ This script:
 
 It aborts if a required sparse source is missing, if compatible metadata is missing, or if any affected DVB driver is built into the kernel (`=y`). It does not run `olddefconfig`, `modules_prepare` or `mrproper`.
 
-### 3. Build the modules
+#### 2. Build the modules
 
 ```bash
 ../d2.make.sh
@@ -111,7 +134,7 @@ This script uses the Kbuild installed in `/lib/modules/$(uname -r)/build`, with 
 
 The include directories of the patched copy take precedence over the installed headers, without forced includes. The log is created in `/tmp`. `modpost` ignores the CRCs of the replaced modules, and each `.ko` is validated with `modinfo` against `uname -r`.
 
-### 4. Create the package
+#### 3. Create the package
 
 ```bash
 ../d3.package.sh
